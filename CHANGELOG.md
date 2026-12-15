@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [3.0.0] - 2026-12-15
+
 ### Added
 - Fine-tuning from the INCAR: `ML_FINETUNE = .TRUE.` fine-tunes `ML_MODEL` on the
   OUTCARs listed in a new `ML_OUTCARS` file (one per line, with optional
@@ -488,7 +490,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `example01_MgO`: variable-cell relaxation of MgO rock-salt structure.
 - `example02_hBN_D3-dispersion`: variable-cell relaxation of h-BN with D3(BJ) dispersion.
 
-[Unreleased]: https://github.com/rgraucrespo/vasp-mace/compare/v2.9.3...HEAD
+[Unreleased]: https://github.com/rgraucrespo/vasp-mace/compare/v3.0.0...HEAD
+[3.0.0]: https://github.com/rgraucrespo/vasp-mace/compare/v2.9.3...v3.0.0
 [2.9.3]: https://github.com/rgraucrespo/vasp-mace/compare/v2.9.2...v2.9.3
 [2.9.2]: https://github.com/rgraucrespo/vasp-mace/compare/v2.9.1...v2.9.2
 [2.9.1]: https://github.com/rgraucrespo/vasp-mace/compare/v2.9.0...v2.9.1
