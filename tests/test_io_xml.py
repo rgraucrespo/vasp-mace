@@ -161,9 +161,7 @@ class WriteRelaxVasprunXmlTests(unittest.TestCase):
             os.chdir(td)
             try:
                 with redirect_stdout(StringIO()):
-                    steps, converged = run_relax(
-                        atoms, _SimpleSpringCalculator(), cfg
-                    )
+                    steps, converged = run_relax(atoms, _SimpleSpringCalculator(), cfg)
                 xml_path = Path(td) / "vasprun.xml"
                 write_relax_vasprun_xml(
                     str(xml_path), atoms_initial, atoms, steps, incar_raw=cfg.raw
@@ -176,8 +174,9 @@ class WriteRelaxVasprunXmlTests(unittest.TestCase):
         init_frac = _parse_varray(
             root.find("./structure[@name='initialpos']/varray[@name='positions']")
         )
+        step1_struct = root.findall("./calculation")[0]
         step1_frac = _parse_varray(
-            root.findall("./calculation")[0].find("./structure/varray[@name='positions']")
+            step1_struct.find("./structure/varray[@name='positions']")
         )
         np.testing.assert_allclose(
             init_frac, atoms_initial.get_scaled_positions(), atol=1e-7

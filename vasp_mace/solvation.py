@@ -261,7 +261,8 @@ def _has_open_direction(atoms: Any, min_vacuum: float = _MIN_VACUUM) -> bool:
     for d in range(3):
         if not pbc[d]:
             return True
-        cross_norm = float(np.linalg.norm(np.cross(cell[(d + 1) % 3], cell[(d + 2) % 3])))
+        cross_vec = np.cross(cell[(d + 1) % 3], cell[(d + 2) % 3])
+        cross_norm = float(np.linalg.norm(cross_vec))
         height = volume / cross_norm if cross_norm > 0.0 else float(lengths[d])
         s = np.sort(np.mod(frac[:, d], 1.0))
         max_gap_frac = float(1.0 - s[-1] + s[0])

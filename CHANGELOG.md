@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [2.9.3] - 2026-12-15
+
 ### Changed
 - `SolvationCalculator.calculate` in `vasp_mace/solvation.py` now computes
   only the requested `properties` (`"energy"`, `"forces"`, `"stress"`),
@@ -428,7 +430,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `example01_MgO`: variable-cell relaxation of MgO rock-salt structure.
 - `example02_hBN_D3-dispersion`: variable-cell relaxation of h-BN with D3(BJ) dispersion.
 
-[Unreleased]: https://github.com/rgraucrespo/vasp-mace/compare/v2.9.2...HEAD
+[Unreleased]: https://github.com/rgraucrespo/vasp-mace/compare/v2.9.3...HEAD
+[2.9.3]: https://github.com/rgraucrespo/vasp-mace/compare/v2.9.2...v2.9.3
 [2.9.2]: https://github.com/rgraucrespo/vasp-mace/compare/v2.9.1...v2.9.2
 [2.9.1]: https://github.com/rgraucrespo/vasp-mace/compare/v2.9.0...v2.9.1
 [2.9.0]: https://github.com/rgraucrespo/vasp-mace/compare/v2.8.0...v2.9.0
