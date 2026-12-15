@@ -13,6 +13,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   shared by `_write_step_block` and `append_md_outcar_step`.
 
 ### Fixed
+- Fixed Fortran `D`/`d` exponent handling in `vasp_mace/io_xml.py` (`_ri`,
+  `_rf`, and `_incar_xml_type_val`) so `vasprun.xml` `<incar>` and
+  `<parameters>` blocks parse values like `EDIFFG = -1D-2` and `NSW = 1D1`
+  consistently with `parse_incar` instead of falling back to defaults or
+  emitting `type="string"`.
 - Fixed `_run_with_symmetry` (`IBRION=6`) in `vasp_mace/phonons.py`
   hardcoding `pbc=True` on displaced `ase_sc` structures instead of
   preserving `atoms.get_pbc()`.

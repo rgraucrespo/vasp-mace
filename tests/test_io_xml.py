@@ -14,7 +14,7 @@ import numpy as np
 from ase import Atoms
 from ase.calculators.calculator import Calculator, all_changes
 
-from vasp_mace.io_xml import write_relax_vasprun_xml
+from vasp_mace.io_xml import write_relax_vasprun_xml, write_single_vasprun_xml
 from vasp_mace.logging_utils import StepRecord
 from vasp_mace.relax import run_relax
 from vasp_mace.types_ import IncarConfig
@@ -183,6 +183,50 @@ class WriteRelaxVasprunXmlTests(unittest.TestCase):
             init_frac, atoms_initial.get_scaled_positions(), atol=1e-7
         )
         self.assertFalse(np.allclose(init_frac, step1_frac, atol=1e-4))
+
+    def test_fortran_d_exponents_preserved_in_incar_and_parameters(self) -> None:
+        atoms = Atoms(
+            symbols=["Si"],
+            positions=[[0.0, 0.0, 0.0]],
+            cell=np.diag([5.0, 5.0, 5.0]),
+            pbc=True,
+        )
+        raw = {
+            "NSW": "1D1",
+            "EDIFF": "1d-6",
+            "EDIFFG": "-1D-2",
+            "ALGO": "Normal",
+        }
+        with TemporaryDirectory() as td:
+            xml_path = Path(td) / "vasprun.xml"
+            write_single_vasprun_xml(
+                str(xml_path),
+                atoms,
+                forces=np.zeros((1, 3)),
+                energy=-5.0,
+                incar_raw=raw,
+            )
+            root = ET.parse(xml_path).getroot()
+
+        incar_ediffg = root.find("./incar/i[@name='EDIFFG']")
+        incar_algo = root.find("./incar/i[@name='ALGO']")
+        param_nsw = root.find("./parameters/separator[@name='ionic']/i[@name='NSW']")
+        param_ediff = root.find(
+            "./parameters/separator[@name='electronic']/i[@name='EDIFF']"
+        )
+        param_ediffg = root.find(
+            "./parameters/separator[@name='ionic']/i[@name='EDIFFG']"
+        )
+
+        self.assertIsNotNone(incar_ediffg)
+        self.assertIsNone(incar_ediffg.attrib.get("type"))
+        self.assertAlmostEqual(float(incar_ediffg.text), -0.01)
+        self.assertEqual(incar_algo.attrib.get("type"), "string")
+        self.assertEqual(incar_algo.text, "Normal")
+
+        self.assertEqual(int(param_nsw.text), 10)
+        self.assertAlmostEqual(float(param_ediff.text), 1e-6)
+        self.assertAlmostEqual(float(param_ediffg.text), -0.01)
 
 
 if __name__ == "__main__":

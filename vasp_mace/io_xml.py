@@ -7,6 +7,7 @@ import xml.etree.ElementTree as ET
 import numpy as np
 from ase import Atoms
 
+from .incar import _to_float, _to_int
 from .logging_utils import StepRecord
 
 _EV_A3_TO_KB = 1602.1766  # 1 eV/Å³ → kBar
@@ -33,17 +34,21 @@ def _stress_matrix_kB(stress_voigt):
 
 def _ri(raw: dict, key: str, default: int) -> int:
     """Read an integer INCAR value with a fallback default."""
+    if key not in raw:
+        return default
     try:
-        return int(raw.get(key, default))
-    except (ValueError, TypeError):
+        return _to_int(raw[key], default, key)
+    except ValueError:
         return default
 
 
 def _rf(raw: dict, key: str, default: float) -> float:
     """Read a float INCAR value with a fallback default."""
+    if key not in raw:
+        return default
     try:
-        return float(raw.get(key, default))
-    except (ValueError, TypeError):
+        return _to_float(raw[key], default, key)
+    except ValueError:
         return default
 
 
@@ -58,8 +63,9 @@ def _incar_xml_type_val(v_str: str):
     except ValueError:
         pass
     try:
-        fval = float(v)
-        return None, f"      {fval:.8f}"
+        fval = float(v.replace("D", "E").replace("d", "e"))
+        if np.isfinite(fval):
+            return None, f"      {fval:.8f}"
     except ValueError:
         pass
     return "string", v
