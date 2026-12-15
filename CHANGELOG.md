@@ -8,6 +8,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Fixed
+- Fixed energy-based relaxation convergence (`EDIFFG >= 0`) in `run_relax`
+  (`vasp_mace/relax.py`) falsely converging on step 1 (where `StepLogger`
+  sets `rec.dE = 0.0`) and stalling inside ASE's `Optimizer.run(fmax=0.05)`
+  once forces fell below the `0.05` eV/Å cap. `run_relax` now tracks the
+  pre-step energy for step-1 `dE` checks and passes `fmax=0.0` to ASE when
+  energy convergence drives stopping.
 - Fixed `run_elastic` in `vasp_mace/elasticity.py` applying the Voigt strain
   matrix on the left of `cell0` (`(I ± ε) @ cell0`) instead of on the right
   (`cell0 @ (I ± ε)`). Because ASE stores lattice vectors as rows of `cell`,

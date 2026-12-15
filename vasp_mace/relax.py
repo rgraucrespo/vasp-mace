@@ -95,9 +95,13 @@ def run_relax(
     if cfg.EDIFFG < 0:
         f_tol = abs(cfg.EDIFFG)  # eV/Å
         ediff_tol = None
+        dyn_fmax = f_tol
     else:
         f_tol = 0.05  # eV/Å (gentle cap; energy drives convergence)
         ediff_tol = cfg.EDIFFG  # eV per ion
+        # Pass 0.0 to ASE so Optimizer.run keeps stepping even once fmax <= 0.05
+        # while |dE|/ion is still above EDIFFG (ASE checks gradient_norm < fmax).
+        dyn_fmax = 0.0
 
     # Target object based on ISIF
     if cfg.ISIF == 2:
@@ -152,14 +156,23 @@ def run_relax(
         with open("XDATCAR", "w"):
             pass  # create/truncate; frames will self-contain headers
 
+    prev_energy = (
+        float(atoms.get_potential_energy())
+        if (ediff_tol is not None and cfg.NSW > 0)
+        else None
+    )
+
     converged = False
     for n in range(1, cfg.NSW + 1):
         # one ionic step per loop to emulate VASP-style ionic iterations
-        dyn.run(fmax=f_tol, steps=1)
+        dyn.run(fmax=dyn_fmax, steps=1)
 
         E = atoms.get_potential_energy()
         F = atoms.get_forces()
         rec = logger.log(n=n, energy=E, forces=F, atoms=atoms)
+        dE_step = E - prev_energy if prev_energy is not None else rec.dE
+        if prev_energy is not None:
+            prev_energy = float(E)
 
         # fmax for convergence: use the optimizer's combined forces (includes cell DOFs
         # for ISIF=3/4/7 via UnitCellFilter/ExpCellFilter) so the cell is not ignored.
@@ -206,7 +219,7 @@ def run_relax(
         else:
             # Energy-per-ion (EDIFFG > 0) + a gentle force cap
             ions = max(len(atoms), 1)
-            dE_per_ion = abs(rec.dE) / ions
+            dE_per_ion = abs(dE_step) / ions
             if dE_per_ion <= ediff_tol and fmax_opt <= f_tol:
                 converged = True
                 break
