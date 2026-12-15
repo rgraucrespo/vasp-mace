@@ -8,6 +8,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Fixed
+- Fixed `_run_with_symmetry` (`IBRION=6`) in `vasp_mace/phonons.py`
+  hardcoding `pbc=True` on displaced `ase_sc` structures instead of
+  preserving `atoms.get_pbc()`.
 - Fixed `_has_open_direction` in `vasp_mace/solvation.py` falsely rejecting
   valid slabs that wrap across a periodic cell boundary (`max - min` in
   fractional coordinates approached `1.0`). It now measures the largest circular

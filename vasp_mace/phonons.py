@@ -184,12 +184,13 @@ def _run_with_symmetry(atoms: Atoms, calc, cfg) -> None:
     forces_list = []
     energies = []
     disp_structs = []  # ASE Atoms for each displaced supercell (for XDATCAR)
+    pbc = atoms.get_pbc()
     for k, sc in enumerate(supercells):
         ase_sc = Atoms(
             symbols=sc.symbols,
             cell=sc.cell,
             scaled_positions=sc.scaled_positions,
-            pbc=True,
+            pbc=pbc,
         )
         ase_sc.calc = calc
         atom_idx = disp_infos[k]["number"]
