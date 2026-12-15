@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+- Extracted `_write_ionic_step_block` in `vasp_mace/io_outcar.py` to unify
+  the duplicated stress, lattice, force, and potential-energy formatting
+  shared by `_write_step_block` and `append_md_outcar_step`.
+
 ### Fixed
 - Fixed `_run_with_symmetry` (`IBRION=6`) in `vasp_mace/phonons.py`
   hardcoding `pbc=True` on displaced `ase_sc` structures instead of
