@@ -101,6 +101,45 @@ class SASACalculatorTests(unittest.TestCase):
         self.assertGreater(np.abs(f).max(), 1.0e-6)
         np.testing.assert_allclose(f[0], -f[1], atol=1.0e-8)
 
+    def test_energy_only_request_skips_finite_difference_forces_and_stress_warning(
+        self,
+    ) -> None:
+        at = Atoms("O2", positions=[(0, 0, 0), (2.5, 0, 0)])
+        calc = SolvationCalculator(tau=0.525)
+        eval_calls = 0
+        orig_energy = calc._energy
+
+        def counting_energy(geom):
+            nonlocal eval_calls
+            eval_calls += 1
+            return orig_energy(geom)
+
+        calc._energy = counting_energy  # type: ignore[method-assign]
+        at.calc = calc
+
+        with warnings.catch_warnings(record=True) as caught:
+            warnings.simplefilter("always")
+            e = at.get_potential_energy()
+
+        self.assertEqual(eval_calls, 1)
+        self.assertEqual(len(caught), 0)
+        self.assertNotIn("forces", calc.results)
+        self.assertNotIn("stress", calc.results)
+
+        # Requesting forces afterwards computes only the 6*N FD displacements
+        # and keeps the cached energy intact.
+        f = at.get_forces()
+        self.assertEqual(eval_calls, 1 + 6 * len(at))
+        self.assertAlmostEqual(at.get_potential_energy(), e)
+        self.assertEqual(eval_calls, 1 + 6 * len(at))
+        np.testing.assert_allclose(f[0], -f[1], atol=1.0e-8)
+
+        with warnings.catch_warnings(record=True) as stress_caught:
+            warnings.simplefilter("always")
+            s = at.get_stress()
+        self.assertEqual(len(stress_caught), 1)
+        np.testing.assert_allclose(s, np.zeros(6))
+
 
 class SASAScopeTests(unittest.TestCase):
     def test_dense_bulk_rejected(self) -> None:

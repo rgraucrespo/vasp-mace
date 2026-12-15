@@ -8,6 +8,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Changed
+- `SolvationCalculator.calculate` in `vasp_mace/solvation.py` now computes
+  only the requested `properties` (`"energy"`, `"forces"`, `"stress"`),
+  avoiding `6N` finite-difference force evaluations and spurious stress
+  warnings during energy-only evaluations.
 - Extracted `_write_ionic_step_block` in `vasp_mace/io_outcar.py` to unify
   the duplicated stress, lattice, force, and potential-energy formatting
   shared by `_write_step_block` and `append_md_outcar_step`.

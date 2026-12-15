@@ -347,6 +347,8 @@ class SolvationCalculator(Calculator):
         system_changes: Any = all_changes,
     ) -> None:
         super().calculate(atoms, properties, system_changes)
+        if system_changes:
+            self.results = {}
         if not _has_open_direction(self.atoms):
             raise ValueError(
                 "LSOL=.TRUE. (implicit solvation) requires a slab, cluster, or "
@@ -356,17 +358,20 @@ class SolvationCalculator(Calculator):
                 "surface. Solvation is not supported for dense 3D bulk."
             )
 
-        self.results["energy"] = self._energy(self.atoms)
-        self.results["forces"] = self._forces_fd(self.atoms)
+        if "energy" in properties:
+            self.results["energy"] = self._energy(self.atoms)
+        if "forces" in properties:
+            self.results["forces"] = self._forces_fd(self.atoms)
 
         # Stress from the solvation terms is not yet implemented; return zero so
         # ISIF >= 3 cell relaxation still runs (solvation simply does not
         # contribute to the stress). See not_for_release/solvation_design.md.
-        if not self._stress_warned:
-            warnings.warn(
-                "Solvation stress is not implemented; contributing zero "
-                "stress (relevant only for ISIF >= 3).",
-                stacklevel=2,
-            )
-            self._stress_warned = True
-        self.results["stress"] = np.zeros(6, dtype=float)
+        if "stress" in properties:
+            if not self._stress_warned:
+                warnings.warn(
+                    "Solvation stress is not implemented; contributing zero "
+                    "stress (relevant only for ISIF >= 3).",
+                    stacklevel=2,
+                )
+                self._stress_warned = True
+            self.results["stress"] = np.zeros(6, dtype=float)
