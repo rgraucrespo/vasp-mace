@@ -1378,6 +1378,27 @@ def main(argv: list[str] | None = None) -> None:
     run(cfg, stage=args.stage, dry_run=args.dry_run, cv=args.cv)
 
 
+def load_meta(meta_file: Path) -> dict:
+    """Read ``data/meta.json`` written by the prepare stage.
+
+    The data files are recorded with absolute paths. When the run directory was
+    copied or moved since (e.g. prepared on one machine, trained on another), a
+    recorded path that no longer exists is replaced by the file of the same name
+    next to ``meta.json``.
+    """
+    if not meta_file.is_file():
+        raise FileNotFoundError(
+            f"{meta_file} not found: run the prepare stage first (--stage prepare)"
+        )
+    meta = json.loads(meta_file.read_text())
+    for key, recorded in meta["files"].items():
+        local = meta_file.parent / Path(recorded).name
+        if not Path(recorded).is_file() and local.is_file():
+            meta["files"][key] = str(local)
+            log.info("Data file %s moved: using %s", recorded, local)
+    return meta
+
+
 def run(
     cfg: dict, stage: str = "all", dry_run: bool = False, cv: bool = False
 ) -> Path | None:
@@ -1392,7 +1413,7 @@ def run(
     if stage in ("all", "prepare") or dry_run:
         meta = prepare_data(cfg)
     else:
-        meta = json.loads(meta_file.read_text())
+        meta = load_meta(meta_file)
 
     if stage in ("all", "train") or dry_run:
         train(cfg, meta, dry_run=dry_run)

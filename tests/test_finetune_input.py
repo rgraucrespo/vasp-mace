@@ -442,6 +442,81 @@ class SettingsFileTests(FtCase):
 
 
 @unittest.skipUnless(_yaml_available(), "pyyaml not installed")
+class SettingsReferenceTests(unittest.TestCase):
+    """examples/example13_finetuning/settings_reference.yaml documents every setting:
+    it must list exactly the code's settings, with the code's default values."""
+
+    REFERENCE = (
+        Path(__file__).resolve().parents[1]
+        / "examples"
+        / "example13_finetuning"
+        / "settings_reference.yaml"
+    )
+
+    def test_reference_matches_the_defaults(self) -> None:
+        import yaml
+
+        from vasp_mace import tuna
+
+        ref = yaml.safe_load(self.REFERENCE.read_text())
+        defaults = tuna.DEFAULTS
+
+        def compare(r, d, where):
+            self.assertEqual(set(r), set(d), f"keys of {where or 'top level'}")
+            for key, dval in d.items():
+                path = f"{where}.{key}".lstrip(".")
+                if path == "data.outcars":
+                    continue  # examples, not a default
+                if isinstance(dval, dict) and dval:
+                    compare(r[key], dval, path)
+                elif isinstance(dval, float):
+                    self.assertAlmostEqual(r[key], dval, places=2, msg=path)
+                else:
+                    self.assertEqual(r[key], dval, path)
+
+        compare(ref, defaults, "")
+
+    def test_reference_entry_options_are_the_tools(self) -> None:
+        import yaml
+
+        from vasp_mace import tuna
+
+        ref = yaml.safe_load(self.REFERENCE.read_text())
+        entry = next(e for e in ref["data"]["outcars"] if isinstance(e, dict))
+        cfg = tuna.settings_from_dict(
+            {"data": {"outcars": [{"path": "x/OUTCAR"}]}}, Path("/")
+        )
+        self.assertEqual(set(entry), set(cfg["data"]["outcars"][0]))
+        # and the reference loads as a settings file
+        tuna.load_settings(self.REFERENCE)
+
+
+@unittest.skipUnless(_yaml_available(), "pyyaml not installed")
+class LoadMetaTests(unittest.TestCase):
+    def test_moved_run_directory_finds_its_data(self) -> None:
+        from vasp_mace import tuna
+
+        with tempfile.TemporaryDirectory() as td:
+            data = Path(td) / "data"
+            data.mkdir()
+            (data / "train.xyz").write_text("")
+            here = str(data / "train.xyz")
+            gone = "/elsewhere/old_machine/data/valid.xyz"
+            gone_test = "/elsewhere/old_machine/data/test.xyz"
+            (data / "valid.xyz").write_text("")
+            (data / "meta.json").write_text(
+                json.dumps({"files": {"train": here, "valid": gone, "test": gone_test}})
+            )
+            meta = tuna.load_meta(data / "meta.json")
+            self.assertEqual(meta["files"]["train"], here)
+            self.assertEqual(meta["files"]["valid"], str(data / "valid.xyz"))
+            # no local copy of test.xyz: the recorded path is kept (and fails later)
+            self.assertEqual(meta["files"]["test"], gone_test)
+            with self.assertRaisesRegex(FileNotFoundError, "--stage prepare"):
+                tuna.load_meta(Path(td) / "nowhere" / "meta.json")
+
+
+@unittest.skipUnless(_yaml_available(), "pyyaml not installed")
 class CliFinetuneTests(FtCase):
     """The vasp-mace command with ML_FINETUNE; tuna.run is mocked."""
 
@@ -482,13 +557,69 @@ class CliFinetuneTests(FtCase):
 
     def test_existing_model_stops_a_full_run(self) -> None:
         self.outcars(("a", "", ""), ("b", "", ""), ("c", "", ""))
+        incar = "ML_FINETUNE = .TRUE.\nML_FT_REPLAY = mp\n"
+        self._prepare(incar)
         (self.run / "my_run_finetuned.model").write_bytes(b"")
         with self.assertRaisesRegex(FileExistsError, "already exists"):
-            self._cli("ML_FINETUNE = .TRUE.\nML_FT_REPLAY = mp\n")
-        _, _, run = self._cli(
-            "ML_FINETUNE = .TRUE.\nML_FT_REPLAY = mp\n", argv=["--stage", "evaluate"]
-        )
+            self._cli(incar)
+        _, _, run = self._cli(incar, argv=["--stage", "evaluate"])
         self.assertEqual(run.call_args.kwargs["stage"], "evaluate")
+
+    def _prepare(self, incar: str) -> None:
+        """A (mocked) prepare stage: finetune_settings.yaml plus data/meta.json."""
+        self._cli(incar, argv=["--stage", "prepare"])
+        (self.run / "data").mkdir(exist_ok=True)
+        (self.run / "data" / "meta.json").write_text("{}")
+
+    def test_train_stage_reuses_the_prepared_data(self) -> None:
+        # e.g. prepared on a workstation, trained on a GPU node without the OUTCARs
+        self.outcars(("a", D3BJ_HEADER, "label=x"), ("b", D3BJ_HEADER, ""))
+        incar = "ML_FINETUNE = .TRUE.\nIVDW = 12\nML_FT_REPLAY = mp\n"
+        self._prepare(incar)
+        prepared = self._settings_yaml()
+        for d in ("a", "b"):
+            (self.run / d / "OUTCAR").unlink()
+        (self.run / "ML_OUTCARS").unlink()
+        moved = self.run.with_name("copied_to_gpu_node")
+        self.run.rename(moved)
+        self.run = moved
+
+        out, _, run = self._cli(incar + "ML_FT_EPOCHS = 7\n", argv=["--stage", "train"])
+        self.assertEqual(run.call_args.kwargs["stage"], "train")
+        settings = run.call_args.args[0]
+        self.assertEqual(settings["training"]["max_num_epochs"], 7)
+        self.assertEqual(settings["data"]["outcars"][0]["config_type"], "x")
+        self.assertIn("not read again", out)
+        self.assertEqual(settings["name"], "my_run")  # not the new directory's name
+        self.assertEqual(settings["work_dir"], moved)
+        after = self._settings_yaml()
+        self.assertEqual(after["data"], prepared["data"])
+        self.assertEqual(after["dispersion"], prepared["dispersion"])
+
+    def test_train_stage_needs_a_prepare_stage(self) -> None:
+        self.outcars(("a", "", ""), ("b", "", ""), ("c", "", ""))
+        with self.assertRaisesRegex(FileNotFoundError, "--stage prepare"):
+            self._cli(
+                "ML_FINETUNE = .TRUE.\nML_FT_REPLAY = mp\n", argv=["--stage", "train"]
+            )
+
+    def test_train_stage_rejects_a_changed_ivdw(self) -> None:
+        self.outcars(("a", D3BJ_HEADER, ""), ("b", D3BJ_HEADER, ""))
+        self._prepare("ML_FINETUNE = .TRUE.\nIVDW = 12\nML_FT_REPLAY = mp\n")
+        for ivdw in (0, 11, 13):
+            with (
+                self.subTest(ivdw=ivdw),
+                self.assertRaisesRegex(ValueError, "rerun 'vasp-mace --stage prepare'"),
+            ):
+                self._cli(
+                    f"ML_FINETUNE = .TRUE.\nIVDW = {ivdw}\nML_FT_REPLAY = mp\n",
+                    argv=["--stage", "train"],
+                )
+
+    def _settings_yaml(self) -> dict:
+        import yaml
+
+        return yaml.safe_load((self.run / "finetune_settings.yaml").read_text())
 
     def test_flags_need_ml_finetune(self) -> None:
         with self.assertRaises(SystemExit):

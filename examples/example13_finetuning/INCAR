@@ -1,0 +1,16 @@
+# Fine-tune MACE-MPA-0 on the VASP calculations listed in ML_OUTCARS.
+# Run with:  vasp-mace --dry-run   (check the data first),  then  vasp-mace
+ML_FINETUNE = .TRUE.        # fine-tune instead of running a calculation
+ML_MODEL    = medium-mpa-0  # starting model; its name also selects the replay data (MPtrj)
+IVDW        = 12            # D3(BJ): the dispersion production runs will add (0: none)
+
+# Optional (defaults shown in brackets)
+# ML_FT_NAME           = my_ft   # model name [run directory name]
+# ML_FT_EPOCHS         = 100     # training epochs [100]
+# ML_FT_EWEIGHT        = 1.0     # energy weight in the loss; forces have 10 [1.0]
+# ML_FT_BATCH          = 4       # batch size [4]
+# ML_FT_REPLAY         = auto    # replay data [auto: from ML_MODEL]
+# ML_FT_REPLAY_WEIGHT  = 1.0     # raise to forget less, lower to fit your data more [1.0]
+# ML_FT_REPLAY_SAMPLES = 10000   # replay structures [10000]
+# ML_FT_SETTINGS       = settings_extra.yaml   # every other option (see settings_reference.yaml)
+# RANDOM_SEED          = 123     # data split and training [123]

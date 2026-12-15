@@ -378,7 +378,7 @@ The Hashin-Shtrikman shear bounds use isotropic comparison tensors for a randoml
 | `MDALGO` | `3` | `1` = VelocityVerlet: NVE if `ANDERSEN_PROB = 0`, NVT Andersen if `ANDERSEN_PROB > 0`; `2` = NVT Nosé-Hoover; `3` = NVT Langevin (`ISIF=2`) or NPT Langevin (`ISIF=3`) |
 | `TEBEG` | `0.0` | Starting temperature (K). Velocities initialised from Maxwell-Boltzmann distribution unless the input `Atoms` already carries nonzero velocities |
 | `TEEND` | `-1` | Ending thermostat target (K) for linear ramps in Andersen, Nosé-Hoover, and Langevin MD; `-1` = same as `TEBEG` (constant temperature). Pure NVE uses `TEBEG` only for initial velocities |
-| `RANDOM_SEED` | unset | Optional non-negative integer seed for MD velocity initialisation and stochastic Andersen/Langevin/NPT random terms |
+| `RANDOM_SEED` | unset | Optional non-negative integer seed for MD velocity initialisation and stochastic Andersen/Langevin/NPT random terms; with `ML_FINETUNE`, the seed of the data split and training (default `123`) |
 | `POTIM` | `0.5` | MD timestep (fs). Use ≤ 1.0 fs for systems containing hydrogen |
 | `NBLOCK` | `1` | Write XDATCAR frame and trajectory snapshot every `NBLOCK` steps |
 | `ANDERSEN_PROB` | `0.0` | Collision probability for Andersen thermostat (`MDALGO = 1`) |
@@ -503,7 +503,15 @@ data, while a second head keeps training on a relevant subset of the foundation
 model's own training data, so the model does not forget the rest of chemistry.
 A fine-tuning run trains a model and does not run a calculation: it needs no
 POSCAR, and calculation tags such as `IBRION` or `NSW` are ignored (with a note).
-Training needs a GPU and `pip install "vasp-mace[tuna]"`.
+Training needs a GPU and `pip install "vasp-mace[tuna]"`, and the first run
+downloads the replay data (MPtrj: about 600 MB, cached in `~/.cache/mace/`), so
+it needs internet access.
+
+This section is the reference. **[FINETUNING.md](FINETUNING.md)** is the full
+guide (how forgetting is avoided, data and splits, running on a cluster,
+judging the result, troubleshooting), and
+[`examples/example13_finetuning`](examples/example13_finetuning) has input files
+to start from.
 
 ```
 my_ft/
@@ -563,8 +571,10 @@ coarse_kmesh/OUTCAR            eweight=0            # fit forces only
 | `label=` | directory name | Group name in MACE's error tables |
 | `frames=` | `:` (all) | Ionic steps to use, as an ASE index: `-1` (last), `::5`, `0:500` |
 
-All OUTCARs must come from one DFT setup (functional, PAW potentials, ENCUT,
-smearing). Whole OUTCARs are divided into train/valid/test (10 % / 10 %), so
+All OUTCARs should come from one DFT setup (functional, PAW potentials, ENCUT,
+smearing); vasp-mace checks only that they share one dispersion setup. Energies
+are TOTEN (the free energy, consistent with the forces). Stress is trained only
+if every frame has it: one OUTCAR without stress turns it off for all. Whole OUTCARs are divided into train/valid/test (10 % / 10 %), so
 correlated frames of one relaxation or MD run never end up on both sides; with
 too few OUTCARs, frames are split at random instead, with a warning. Marking
 one or two representative OUTCARs `split=test` gives the most honest test.
@@ -592,16 +602,34 @@ OUTCARs with different dispersion setups are an error.
 #### Everything else: `ML_FT_SETTINGS` and `vasp-mace-tuna`
 
 Options without a tag (learning rate, stress weight, valid/test fractions,
-dispersion cutoffs and parameters, pseudolabelled replay, benchmark files to
-check for forgetting, any `mace_run_train` option) go in a YAML file named by
-`ML_FT_SETTINGS`, in the format of `finetune_settings.yaml`. INCAR tags override it.
-It may not set the OUTCARs, the model or the work directory, and its dispersion
-block may only refine what `IVDW` chose, e.g.
+energy type, `max_force`, dispersion cutoffs and parameters, pseudolabelled
+replay, benchmark files to check for forgetting, any `mace_run_train` option) go
+in a YAML file named by `ML_FT_SETTINGS`.
+[`settings_reference.yaml`](examples/example13_finetuning/settings_reference.yaml)
+lists every option with its default: copy only the lines you change. INCAR tags
+override the file. It may not set the OUTCARs, the model or the work directory,
+and its dispersion block may only refine what `IVDW` chose, e.g.
 `dispersion: {cutoff: 20.0, cn_cutoff: 20.0, from_vasp: false}`.
 
-Every run writes the complete settings it used to `finetune_settings.yaml`.
-`vasp-mace-tuna finetune_settings.yaml [--stage …] [--dry-run] [--cv]` reruns
-them without an INCAR. That command also runs settings files written by hand.
+Every run writes `finetune_settings.yaml`: the settings derived from the INCAR,
+`ML_OUTCARS` and `ML_FT_SETTINGS` (options left at their defaults are not
+written). `vasp-mace-tuna finetune_settings.yaml [--stage …] [--dry-run] [--cv]`
+reruns them without an INCAR; that command also runs settings files written by
+hand (see [FINETUNING.md](FINETUNING.md#the-yaml-route-vasp-mace-tuna)).
+
+Training runs in float64 (`--dtype` is ignored). At 75 % of `ML_FT_EPOCHS` it
+switches to a final stage with a 10× lower learning rate and 10× the energy
+weight, and it moves on early after 30 epochs without improvement on the
+validation set.
+
+#### Stages
+
+`--stage prepare` reads the OUTCARs and writes `data/`; `--stage train` and
+`--stage evaluate` use only `data/` and `finetune_settings.yaml`. So you can
+prepare where the OUTCARs are, copy the run directory to a GPU machine without
+them, and train there (see
+[FINETUNING.md](FINETUNING.md#running-on-a-cluster-stages)). Changing `IVDW`
+after `prepare` is an error.
 
 #### Outputs
 
@@ -609,11 +637,13 @@ them without an INCAR. That command also runs settings files written by hand.
 |------|---------|
 | `<name>_finetuned.model` | The fine-tuned single-head model: use this one |
 | `<name>_finetuned.dispersion.json` | The subtracted D3/D4 baseline (only with `IVDW > 0`) |
-| `evaluation.txt`, `evaluation.json` | Foundation vs fine-tuned errors on train/valid/test |
+| `evaluation.txt`, `evaluation.json` | Foundation vs fine-tuned errors on train/valid/test (how to read them: [FINETUNING.md](FINETUNING.md#judging-the-result)) |
 | `plots/parity_*.png`, `predictions/` | Parity plots and the values behind them |
 | `data/` | The train/valid/test structures and `meta.json` |
-| `finetune_settings.yaml`, `train_command.sh` | Settings used and the exact `mace_run_train` command |
+| `finetune_settings.yaml`, `train_command.sh` | Settings derived from the INCAR and the exact `mace_run_train` command |
+| `<name>.model`, `<name>_stagetwo.model`, `*_compiled.model` | MACE's raw two-head models: not for production |
 | `mace_run_train.out`, `logs/`, `checkpoints/`, `results/` | MACE's training output |
+| `*_finetuning-*.xyz`, `*_descriptors.npy` | The selected replay structures |
 
 A full run stops if `<name>_finetuned.model` already exists. Single `--stage` runs
 and `--cv` are allowed (cross-validation skips finished folds). `--cv` trains
@@ -626,11 +656,11 @@ fit generalises; train the final model with a normal run.
 | Option | Default | Description |
 |--------|---------|-------------|
 | `--model PATH` | `ML_MODEL`, then `$MACE_MODEL_PATH` | Path to MACE `.model` checkpoint; overrides `ML_MODEL` in the INCAR |
-| `--device` | `auto` | `auto` (→ `cuda` if available, else `mps`, else `cpu`), `cpu`, `cuda`, `mps` |
-| `--dtype` | `auto` | `auto` (→ `float64` on CPU, `float32` on GPU/MPS), `float32`, or `float64` |
+| `--device` | `auto` | `auto` (→ `cuda` if available, else `mps`, else `cpu`; fine-tuning: `cuda`, else `cpu`), `cpu`, `cuda`, `mps` |
+| `--dtype` | `auto` | `auto` (→ `float64` on CPU, `float32` on GPU/MPS), `float32`, or `float64`; ignored by fine-tuning (always `float64`) |
 | `--optimizer` | `BFGS` | Fallback optimizer: `BFGS`, `FIRE`, or `LBFGS`. Overridden by `IBRION` if set in INCAR |
 | `--dry-run` | — | Fine-tuning only: read the OUTCARs, write the data, print the training command; no training |
-| `--stage` | `all` | Fine-tuning only: `prepare`, `train` or `evaluate` (e.g. prepare locally, train on a GPU machine) |
+| `--stage` | `all` | Fine-tuning only: `prepare`, `train` or `evaluate` (e.g. prepare where the OUTCARs are, copy the run directory and train on a GPU machine) |
 | `--cv` | — | Fine-tuning only: leave-one-OUTCAR-out cross-validation |
 
 

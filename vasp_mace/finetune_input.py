@@ -5,7 +5,7 @@ of the fine-tuning tool (:mod:`vasp_mace.tuna`, the same settings its YAML
 files hold) and runs it. All training, evaluation and output logic lives in
 :mod:`vasp_mace.tuna`; only the translation from INCAR/``ML_OUTCARS`` is here.
 
-Rules (see the README section "Fine-tuning a model"):
+Rules (user guide: README "Fine-tuning (ML_FINETUNE)" and FINETUNING.md):
 
 * ``ML_MODEL`` is the starting model: a foundation name (recommended, it also
   selects the replay data) or a path.
@@ -232,7 +232,7 @@ def _dispersion_settings(
     outcars: List[Dict[str, Any]],
     yaml_disp: Dict[str, Any],
 ) -> Tuple[Dict[str, Any], List[Message]]:
-    """The tool's ``dispersion`` block for the INCAR route (README §6 rules)."""
+    """The tool's ``dispersion`` block for the INCAR route (FINETUNING.md, "Dispersion")."""
     msgs: List[Message] = []
     setups = {e["path"]: outcar_dispersion(e["path"]) for e in outcars}
     kinds = set(setups.values())
@@ -398,6 +398,7 @@ def finetune_settings(
     device: str = "auto",
     dtype: str = "auto",
     env: Optional[Mapping[str, str]] = None,
+    reuse_prepared: bool = False,
 ) -> Tuple[Dict[str, Any], List[Message]]:
     """Build the fine-tuning tool's settings from the INCAR and ``ML_OUTCARS``.
 
@@ -413,6 +414,10 @@ def finetune_settings(
         :func:`vasp_mace.mace_loader.resolve_model_path`.
     device, dtype
         ``--device`` / ``--dtype`` from the command line.
+    reuse_prepared
+        Take the data and dispersion settings from the ``finetune_settings.yaml``
+        of an earlier prepare stage instead of reading ``ML_OUTCARS`` and the
+        OUTCARs (``--stage train`` / ``--stage evaluate``).
 
     Returns
     -------
@@ -421,7 +426,7 @@ def finetune_settings(
         paths), and ``("note"|"warn", text)`` messages to print.
     """
     from .dispersion import dispersion_file
-    from .tuna import REPLAY_DATASETS, _split_counts
+    from .tuna import REPLAY_DATASETS
 
     raw = cfg.raw
     msgs: List[Message] = []
@@ -544,7 +549,89 @@ def finetune_settings(
                 "(mp, omat, matpes_pbe, matpes_r2scan, or a structure file)."
             )
 
-    # --- data -----------------------------------------------------------------
+    if reuse_prepared:
+        # --stage train / evaluate: the data were prepared (and the OUTCARs read)
+        # earlier, possibly on another machine; train and evaluate use only data/.
+        prev = _prepared_settings(incar_dir)
+        _check_prepared_dispersion(cfg.IVDW, prev.get("dispersion") or {})
+        if "ML_FT_NAME" not in raw and prev.get("name"):
+            user["name"] = prev["name"]  # also if the directory was renamed since
+        user["data"] = prev["data"]
+        user["dispersion"] = prev["dispersion"]
+        msgs.append(
+            (
+                "note",
+                f"Using the data prepared in data/ (OUTCARs listed in "
+                f"{SETTINGS_OUT}); {DATA_FILE} and the OUTCARs are not read again.",
+            )
+        )
+    else:
+        _data_and_dispersion(user, cfg, incar_dir, env, msgs)
+
+    # --- device / dtype ---------------------------------------------------------
+    if device != "auto" or "device" not in user:
+        user["device"], dev_msgs = _resolve_device(device)
+        msgs.extend(dev_msgs)
+    if dtype not in ("auto", user.get("default_dtype", "float64")):
+        msgs.append(
+            (
+                "note",
+                f"--dtype={dtype} ignored: fine-tuning runs in "
+                f"{user.get('default_dtype', 'float64')}.",
+            )
+        )
+    return user, msgs
+
+
+def _prepared_settings(incar_dir: str) -> Dict[str, Any]:
+    """The settings written by an earlier prepare stage in ``incar_dir``."""
+    import yaml
+
+    settings = os.path.join(incar_dir, SETTINGS_OUT)
+    meta = os.path.join(incar_dir, "data", "meta.json")
+    for path in (settings, meta):
+        if not os.path.isfile(path):
+            raise FileNotFoundError(
+                f"{path} not found: --stage train and --stage evaluate use the data "
+                "prepared in this directory, so run 'vasp-mace --stage prepare' first."
+            )
+    with open(settings) as fh:
+        prev = yaml.safe_load(fh) or {}
+    if not isinstance(prev.get("data"), dict) or "dispersion" not in prev:
+        raise ValueError(
+            f"{settings}: no data/dispersion settings; rerun --stage prepare."
+        )
+    return prev
+
+
+def _check_prepared_dispersion(ivdw: int, prev: Dict[str, Any]) -> None:
+    """IVDW must still name the baseline that was subtracted when preparing."""
+    method, damping = IVDW_BASELINE.get(ivdw, (None, None))
+    prepared = bool(prev.get("subtract"))
+    same = prepared == (ivdw > 0) and (
+        not prepared
+        or (
+            prev.get("method") == method
+            and (method != "d3" or prev.get("damping") == damping)
+        )
+    )
+    if not same:
+        raise ValueError(
+            f"IVDW = {ivdw}, but the data in data/ were prepared with a different "
+            "dispersion baseline: rerun 'vasp-mace --stage prepare' after changing IVDW."
+        )
+
+
+def _data_and_dispersion(
+    user: Dict[str, Any],
+    cfg: IncarConfig,
+    incar_dir: str,
+    env: Optional[Mapping[str, str]],
+    msgs: List[Message],
+) -> None:
+    """Fill ``user["data"]`` and ``user["dispersion"]`` from ML_OUTCARS and IVDW."""
+    from .tuna import _split_counts
+
     outcars = read_ml_outcars(os.path.join(incar_dir, DATA_FILE), env)
     data = user.setdefault("data", {})
     data["outcars"] = outcars
@@ -584,20 +671,6 @@ def finetune_settings(
     user["dispersion"] = disp
     msgs.extend(disp_msgs)
 
-    # --- device / dtype ---------------------------------------------------------
-    if device != "auto" or "device" not in user:
-        user["device"], dev_msgs = _resolve_device(device)
-        msgs.extend(dev_msgs)
-    if dtype not in ("auto", user.get("default_dtype", "float64")):
-        msgs.append(
-            (
-                "note",
-                f"--dtype={dtype} ignored: fine-tuning runs in "
-                f"{user.get('default_dtype', 'float64')}.",
-            )
-        )
-    return user, msgs
-
 
 def write_settings(user: Dict[str, Any], path: str) -> None:
     """Write resolved settings as a YAML usable with ``vasp-mace-tuna``."""
@@ -632,8 +705,15 @@ def run_finetune(
 
     from . import tuna
 
+    reuse = stage in ("train", "evaluate") and not dry_run and not cv
     user, msgs = finetune_settings(
-        cfg, incar_dir, model_path, model_source, device=device, dtype=dtype
+        cfg,
+        incar_dir,
+        model_path,
+        model_source,
+        device=device,
+        dtype=dtype,
+        reuse_prepared=reuse,
     )
     for level, text in msgs:
         print(f"[{level}] {text}")
@@ -648,9 +728,10 @@ def run_finetune(
 
     write_settings(user, os.path.join(incar_dir, SETTINGS_OUT))
     n = len(user["data"]["outcars"])
+    source = "data/ (prepared earlier)" if reuse else DATA_FILE
     print(
         f"[info] Fine-tuning {user['foundation']['model']} on {n} OUTCAR(s) "
-        f"from {DATA_FILE} -> {out_model.name} (settings: {SETTINGS_OUT})"
+        f"from {source} -> {out_model.name} (settings: {SETTINGS_OUT})"
     )
 
     logging.basicConfig(

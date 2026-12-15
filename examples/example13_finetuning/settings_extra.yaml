@@ -1,0 +1,10 @@
+# Options without an INCAR tag, for ML_FT_SETTINGS = settings_extra.yaml.
+# Only list what you change; settings_reference.yaml shows every option and its default.
+training:
+  lr: 5.0e-5          # gentler updates
+  stress_weight: 1.0  # if the stress fit competes with forces
+data:
+  max_force: 20.0     # eV/A: drop frames with huge forces (e.g. first steps of a bad start)
+evaluation:
+  benchmark_files:    # structures NOT in the training data, to check for forgetting
+    - bench/other_phases.xyz

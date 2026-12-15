@@ -115,7 +115,10 @@ def _run() -> None:
         "--stage",
         default="all",
         choices=["all", "prepare", "train", "evaluate"],
-        help="run one stage only (e.g. prepare here, train on a GPU machine)",
+        help=(
+            "run one stage only (e.g. prepare here, copy the run directory "
+            "and train on a GPU machine)"
+        ),
     )
     ft.add_argument(
         "--cv",

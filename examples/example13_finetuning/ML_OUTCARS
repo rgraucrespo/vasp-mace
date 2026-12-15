@@ -1,0 +1,12 @@
+# The VASP calculations to fine-tune on: one OUTCAR (or directory) per line,
+# optionally followed by key=value options. Paths are relative to this file.
+# This is a template: replace the paths with your own runs.
+#
+# options: split=auto|train|valid|test  weight=  eweight=  label=  frames=
+#
+../../my_vasp_runs/bulk_relax/OUTCAR                    # all ionic steps
+../../my_vasp_runs/surface_relax        label=surface   # a directory means <dir>/OUTCAR
+../../my_vasp_runs/md_300K/OUTCAR       frames=::5      # every 5th MD step
+../../my_vasp_runs/md_600K/OUTCAR       frames=::5
+../../my_vasp_runs/eos/*/OUTCAR         frames=-1       # glob: one entry per match, last step
+../../my_vasp_runs/md_900K/OUTCAR       frames=::10 split=test   # held out for testing only

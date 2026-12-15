@@ -20,8 +20,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   and stored in the model's `.dispersion.json`. Whole OUTCARs are split into
   train/valid/test by default (random frames, with a warning, when there are too
   few). New command-line flags `--dry-run`, `--stage` and `--cv`. Every run
-  writes its resolved settings to `finetune_settings.yaml`
+  writes the settings derived from the INCAR to `finetune_settings.yaml`
   (`vasp_mace/finetune_input.py`).
+- `--stage train` and `--stage evaluate` of an INCAR fine-tuning run use only the
+  data and settings written by `--stage prepare`: `ML_OUTCARS` and the OUTCARs
+  are not read again, and the model keeps the name chosen at `prepare`. A run
+  directory can therefore be prepared where the OUTCARs are and copied to a GPU
+  machine for training. Changing `IVDW` after `prepare` is an error. In both
+  routes, data files recorded in `data/meta.json` that no longer exist are
+  looked up next to `meta.json` (`load_meta` in `vasp_mace/tuna.py`), so a moved
+  run directory keeps working.
+- Fine-tuning user guide `FINETUNING.md` (requirements, how forgetting is
+  avoided, data and labels, splits, dispersion, training details, stages on a
+  cluster, the `vasp-mace-tuna` YAML route, outputs, judging the result,
+  cross-validation, troubleshooting) and `examples/example13_finetuning`
+  (template `INCAR` and `ML_OUTCARS`, an `ML_FT_SETTINGS` example, and
+  `settings_reference.yaml` listing every setting with its default; a test
+  keeps it equal to the code defaults).
 - The standalone fine-tuning tool `mace_finetune.py` is now part of the package
   as `vasp_mace/tuna.py`, with the command `vasp-mace-tuna settings.yaml
   [--stage …] [--dry-run] [--cv]` (settings files and behaviour unchanged;

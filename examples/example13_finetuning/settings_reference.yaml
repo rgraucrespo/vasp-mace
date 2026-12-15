@@ -1,0 +1,112 @@
+# Every fine-tuning setting, with its default value.
+#
+# This file documents the settings format of vasp-mace's fine-tuning tool. Use it:
+#   * as ML_FT_SETTINGS = my_settings.yaml (INCAR route): copy only the lines you
+#     want to change. INCAR tags override the file; name, work_dir, data.outcars
+#     and foundation.model are not allowed there (they come from the INCAR, the run
+#     directory, ML_OUTCARS and ML_MODEL), and dispersion only refines what IVDW
+#     chose (see FINETUNING.md, "Dispersion").
+#   * with `vasp-mace-tuna settings.yaml` (YAML route, no INCAR): a complete run
+#     description; settings left out take the defaults below.
+# Relative paths are relative to this file. The values are tested to equal the
+# code defaults (tests/test_finetune_input.py).
+
+name: mace_ft              # model written as <work_dir>/<name>_finetuned.model
+                           #   (INCAR route: ML_FT_NAME, default the run directory's name)
+work_dir: mace_ft_run      # output directory (INCAR route: the run directory)
+seed: 123                  # data split and training (INCAR route: RANDOM_SEED)
+device: cuda               # cuda | cpu (INCAR route: --device; auto -> cuda if available)
+default_dtype: float64     # float64 recommended for fine-tuning (--dtype is ignored)
+
+data:
+  outcars:                 # INCAR route: listed in ML_OUTCARS instead
+    # a plain path: all ionic steps are used
+    - calc_01/OUTCAR
+    # or a mapping with per-file options (the ML_OUTCARS option is given in brackets)
+    - path: calc_02/OUTCAR
+      index: ":"           # [frames=] ASE index: ":" all steps, "-1" last, "::5", "0:500"
+      stride: 1            # further thinning of the selected frames
+      config_type: md_300K # [label=] group name in MACE's error tables (default: parent dir name)
+      weight: 1.0          # [weight=] loss weight of every frame of this file
+      energy_weight: 1.0   # [eweight=] extra weight on the energy term only (0: forces only)
+      split: auto          # [split=] auto | train | valid | test
+  index: ":"               # default index of every OUTCAR
+  stride: 1                # default stride of every OUTCAR
+  energy: free_energy      # free_energy (TOTEN, consistent with the forces) | energy (sigma -> 0)
+  use_stress: auto         # auto (only if every frame has stress) | true | false
+  max_force: null          # eV/A: drop frames with any force component above this
+  valid_fraction: 0.1      # of the "auto" OUTCARs (by_file) or frames (random); only used
+  test_fraction: 0.1       #   when no OUTCAR is explicitly marked valid (test)
+  split: random            # random (frames) | by_file (whole OUTCARs; the INCAR route's default)
+
+foundation:
+  model: medium-mpa-0      # foundation name (small, medium, medium-0b3, medium-mpa-0,
+                           #   medium-omat-0, mace-matpes-pbe-0, ...) or a .model path
+                           #   (INCAR route: ML_MODEL)
+  head: null               # multi-head foundation models only: the head to start from
+
+replay:                    # multihead replay against catastrophic forgetting
+  enabled: true            # false: plain fine-tuning (INCAR route: ML_FT_REPLAY = none)
+  data: auto               # auto (from the foundation name) | mp | omat | matpes_pbe |
+                           #   matpes_r2scan | path/to/structures.xyz  (ML_FT_REPLAY)
+                           # Downloaded by MACE on first use into ~/.cache/mace/
+                           #   (MPtrj: about 600 MB), then reused.
+  num_samples: 10000       # replay structures kept (ML_FT_REPLAY_SAMPLES)
+  subselect: fps           # fps (diverse, farthest-point sampling) | random
+  filter_type: combinations  # which replay structures qualify:
+                           #   combinations: made only of your elements (any subset)
+                           #   inclusive: contain all of your elements
+                           #   exclusive: exactly your elements | none: all
+  weight: 1.0              # loss weight of the replay head (ML_FT_REPLAY_WEIGHT):
+                           #   raise to forget less, lower to fit your data more
+  pseudolabel: false       # relabel the replay structures with the foundation model
+                           #   (needed for a structure file without labels)
+  pseudolabel_stress: false
+
+training:
+  max_num_epochs: 100      # (ML_FT_EPOCHS)
+  batch_size: 4            # (ML_FT_BATCH)
+  valid_batch_size: 8
+  lr: 1.0e-4               # keep small: large steps destroy the pre-trained representation
+  ema_decay: 0.99999       # exponential moving average of the weights
+  energy_weight: 1.0       # (ML_FT_EWEIGHT)
+  forces_weight: 10.0
+  stress_weight: 10.0      # ignored when stress is not used
+  E0s: foundation          # isolated-atom energies: foundation | estimated | "{Z: E0, ...}"
+  patience: 30             # stop after this many epochs without improvement on valid
+  eval_interval: 1         # epochs between validation evaluations
+  stage_two: true          # final stage: lr / 10 and 10 x energy_weight
+  start_stage_two: null    # epoch where it starts; null: 75 % of max_num_epochs
+  extra_args: {}           # any other mace_run_train option, passed verbatim,
+                           #   e.g. {enable_cueq: true}
+
+dispersion:                # baseline subtracted from the labels and added back in production
+                           # INCAR route: set by IVDW (subtract, method, damping, from_vasp);
+                           #   only the other keys may be refined here.
+  subtract: false          # true: train on DFT - baseline
+  method: d3               # d3 (torch-dftd, GPU) | d4 (dftd4, CPU)
+  xc: pbe                  # functional whose dispersion parameters are used
+  # d3 only
+  damping: bj              # zero (VASP IVDW=11) | bj (IVDW=12) | zerom | bjm
+  cutoff: 50.27            # A, pair cutoff (95 Bohr; VASP's VDW_RADIUS default is 50.2)
+  cn_cutoff: 21.17         # A, coordination-number cutoff (40 Bohr; VASP's VDW_CNRADIUS is 20)
+  abc: false               # three-body term (VASP's D3 has none)
+  # d4 only (VASP IVDW=13)
+  model: d4                # d4 | d4s
+  three_body: true         # ATM three-body term (dftd4 and VASP default)
+  realspace_cutoff: {}     # A, e.g. {disp2: 60, disp3: 40, cn: 30}; {} = dftd4 defaults
+  params: {}               # damping parameters overriding the xc defaults:
+                           #   d3 bj: s6 s8 a1 a2 | d3 zero: s6 s8 sr | d4: s6 s8 s9 a1 a2
+  from_vasp: auto          # auto: if the OUTCARs report IVDW=11/12/13, subtract exactly
+                           #   that (VASP's parameters and cutoffs), else the settings above
+                           # true: require it | false: always use the settings above
+  check_vasp: true         # compare with VASP's printed Edisp, warn above 1 meV/atom
+
+evaluation:
+  # Labelled extxyz files that are NOT training data (other phases, surfaces, ...):
+  # foundation vs fine-tuned errors on them show whether general knowledge was lost.
+  # REF_energy/REF_forces(/REF_stress) keys or a single-point calculator.
+  # With a subtracted baseline, benchmark labels are assumed to include dispersion;
+  # mark plain-DFT ones: - {path: bench/pbe_only.xyz, includes_dispersion: false}
+  benchmark_files: []
+  batch_size: 8
