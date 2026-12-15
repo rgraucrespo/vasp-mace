@@ -8,6 +8,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Fixed
+- Fixed `run_elastic` in `vasp_mace/elasticity.py` applying the Voigt strain
+  matrix on the left of `cell0` (`(I ± ε) @ cell0`) instead of on the right
+  (`cell0 @ (I ± ε)`). Because ASE stores lattice vectors as rows of `cell`,
+  left-multiplication corrupted elastic constants for non-cubic cells
+  (especially shear components in anisotropic orthorhombic cells and both
+  normal and shear components in non-orthogonal cells).
 - README example descriptions corrected against the shipped example inputs:
   `example05_Si_NEB` is a **vacancy** migration (15 Si atoms on 16 diamond
   sites), not a self-interstitial hop, as also stated incorrectly in the 1.3.0

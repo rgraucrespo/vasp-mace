@@ -250,7 +250,9 @@ def run_elastic(
             print(f"  [{k:2d}/12] strain {sign_str}{label}", flush=True)
             a = atoms.copy()
             a.calc = calc
-            a.set_cell((np.eye(3) + sign * eps) @ cell0, scale_atoms=True)
+            # Right-multiply because ASE stores lattice vectors as rows of cell0:
+            # r' = f @ cell0 @ (I ± eps) applies the symmetric Cartesian strain.
+            a.set_cell(cell0 @ (np.eye(3) + sign * eps), scale_atoms=True)
             s = a.get_stress(voigt=True)  # eV/Å³, tensile-positive
             if sign > 0:
                 stress_plus = s
