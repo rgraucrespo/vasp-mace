@@ -31,6 +31,7 @@ See [NOTICE.md](NOTICE.md) for the repository-level notice.
 - **Phonon calculations**: Γ-point force constants and frequencies via finite differences (`IBRION = 5`); symmetry-reduced displacements via phonopy (`IBRION = 6`), with VASP-compatible `DYNMAT` and `OUTCAR` output
 - **Elastic constants**: full 6×6 elastic tensor, Voigt/Reuss/Hill averages (K, G, E, ν), and Hashin-Shtrikman shear bounds via stress-strain finite differences — triggered by `ISIF ≥ 3` alongside `IBRION = 5/6`
 - **Selective dynamics**: per-atom coordinate fixing from POSCAR, preserved in CONTCAR
+- **Fine-tuning** (`ML_FINETUNE = .TRUE.`): fine-tune a MACE foundation model on your own VASP OUTCARs, listed in `ML_OUTCARS`, with multihead replay against catastrophic forgetting and an optional D3/D4 baseline that production runs add back automatically
 - **DFT-D3 dispersion correction** via `IVDW` in INCAR (zero-damping and Becke-Johnson variants; xc=PBE)
 - **DFT-D4 dispersion correction** via `IVDW = 13` (periodic, xc=PBE), backed by the `dftd4` package
 - **Implicit solvation** (`LSOL = .TRUE.`) for slabs/clusters: nonpolar SASA cavitation (`TAU`) plus a polar Generalized-Born term (`EB_K`) on shared EEQ charges — a density-free surrogate, not VASPsol
@@ -107,6 +108,7 @@ first):
 | `pip install torch-dftd` | DFT-D3 dispersion (`IVDW = 11` or `12` in the INCAR) |
 | `pip install dftd4` | DFT-D4 dispersion (`IVDW = 13`) **and** implicit solvation (`LSOL = .TRUE.`) |
 | `pip install "vasp-mace[phonons]"` | Symmetry-reduced phonons (`IBRION = 6`). Without it, `IBRION = 6` automatically falls back to `IBRION = 5`. |
+| `pip install "vasp-mace[tuna]"` | Fine-tuning (`ML_FINETUNE = .TRUE.`, `vasp-mace-tuna`): settings files and parity plots. Training needs a GPU and `mace_run_train` (part of mace-torch). |
 
 Notes: the dispersion xc functional is always PBE; `dftd4` also provides the EEQ
 charges the solvation model uses (from a source checkout its pin is in
@@ -178,7 +180,15 @@ vasp-mace looks for the model in this order:
 If none is set, vasp-mace stops with an error telling you no model was found.
 Each run prints which model it used and where that choice came from.
 
-In `ML_MODEL`, quotes are optional, `~` and environment variables (`$VAR` or
+`ML_MODEL` can also be a MACE foundation-model **name**, e.g.
+`ML_MODEL = medium-mpa-0` (any name mace-torch's `mace_mp` accepts: `small`,
+`medium`, `medium-0b3`, `medium-mpa-0`, `medium-omat-0`, `mace-matpes-pbe-0`, …).
+vasp-mace then uses mace-torch's cached copy in `~/.cache/mace/`, downloading it
+on first use, which needs internet access. On machines without it, such as HPC
+compute nodes, give the path instead. `--model` and `MACE_MODEL_PATH` take paths
+only.
+
+In an `ML_MODEL` path, quotes are optional, `~` and environment variables (`$VAR` or
 `${VAR}`) are expanded, and a relative path is relative to the directory of the
 INCAR. A variable such as `ML_MODEL = $MACE_MODELS/my_ft.model` lets the same
 INCAR run on machines that keep their models in different places. Paths
@@ -233,7 +243,8 @@ Only the tags relevant to `vasp-mace` are parsed; all others are silently ignore
 | `PSTRESS` | `0.0` | Target hydrostatic pressure in kBar, applied when `ISIF = 3` |
 | `IVDW` | `0` | Empirical dispersion correction: `11`/`12` = DFT-D3, `13` = DFT-D4 (see table below) |
 | `LSOL` | `.FALSE.` | Enable implicit solvation (slab/cluster only; see table below) |
-| `ML_MODEL` | — | vasp-mace extension: path to the MACE `.model` file. `--model` overrides it; `MACE_MODEL_PATH` is the fallback. See [Model checkpoint](#model-checkpoint) |
+| `ML_MODEL` | — | vasp-mace extension: path to the MACE `.model` file, or a foundation-model name such as `medium-mpa-0`. `--model` overrides it; `MACE_MODEL_PATH` is the fallback. See [Model checkpoint](#model-checkpoint) |
+| `ML_FINETUNE` | `.FALSE.` | vasp-mace extension: fine-tune `ML_MODEL` on the OUTCARs listed in `ML_OUTCARS` instead of running a calculation. See [Fine-tuning](#fine-tuning-ml_finetune) |
 
 ### ISIF modes
 
@@ -484,6 +495,132 @@ See `examples/example10_heat_flux/` for a runnable starting point on PbTe.
 
 ---
 
+### Fine-tuning (ML_FINETUNE)
+
+vasp-mace can fine-tune a MACE foundation model on your own VASP calculations.
+The fit uses MACE's multihead replay fine-tuning: a new output head learns your
+data, while a second head keeps training on a relevant subset of the foundation
+model's own training data, so the model does not forget the rest of chemistry.
+A fine-tuning run trains a model and does not run a calculation: it needs no
+POSCAR, and calculation tags such as `IBRION` or `NSW` are ignored (with a note).
+Training needs a GPU and `pip install "vasp-mace[tuna]"`.
+
+```
+my_ft/
+├── INCAR        ML_FINETUNE = .TRUE.
+│                ML_MODEL    = medium-mpa-0
+│                IVDW        = 12          # the dispersion production will use
+└── ML_OUTCARS   the OUTCARs to learn from, one per line
+```
+
+```bash
+cd my_ft
+vasp-mace --dry-run      # check the data and the training command first
+vasp-mace                # prepare data → train → evaluate → parity plots
+```
+
+The result is `my_ft_finetuned.model` (plus `my_ft_finetuned.dispersion.json`
+when a dispersion baseline was subtracted). Use it in later runs with
+`ML_MODEL = ../my_ft/my_ft_finetuned.model`.
+
+#### INCAR tags
+
+| Tag | Default | Description |
+|-----|---------|-------------|
+| `ML_FINETUNE` | `.FALSE.` | `.TRUE.`: fine-tune instead of running a calculation |
+| `ML_MODEL` | — | Starting model. Use a foundation **name** (`medium-mpa-0`, …): it also selects the matching replay data. A path works too, together with `ML_FT_REPLAY` |
+| `IVDW` | `0` | The dispersion production will add (`11`, `12`, `13`); see below |
+| `ML_FT_NAME` | run directory name | The model is written as `<ML_FT_NAME>_finetuned.model` |
+| `ML_FT_EPOCHS` | `100` | Training epochs (a final low-learning-rate stage starts at 75 %) |
+| `ML_FT_EWEIGHT` | `1.0` | Energy weight in the loss (forces: `10`) |
+| `ML_FT_BATCH` | `4` | Batch size |
+| `ML_FT_REPLAY` | `auto` | Replay data: `auto` (from the model name), `mp`, `omat`, `matpes_pbe`, `matpes_r2scan`, a structure file, or `none` (plain fine-tuning, prone to forgetting) |
+| `ML_FT_REPLAY_WEIGHT` | `1.0` | Weight of the replay head: raise it to forget less, lower it to fit your data more |
+| `ML_FT_REPLAY_SAMPLES` | `10000` | Number of replay structures, chosen among those made of your elements |
+| `RANDOM_SEED` | `123` | Seed for the data split and training |
+| `ML_FT_SETTINGS` | — | A settings YAML for every other option (see below) |
+
+#### ML_OUTCARS
+
+One OUTCAR per line, with optional `key=value` options. `#` and `!` start a
+comment. Paths are relative to `ML_OUTCARS`; `~` and `$VAR` are expanded, a
+directory means `<dir>/OUTCAR`, and a glob gives one entry per match.
+
+```
+relax_01/OUTCAR
+relax_02                       label=relax          # a directory means relax_02/OUTCAR
+md_300K/OUTCAR                 frames=::5           # every 5th ionic step
+md_600K/OUTCAR                 split=test           # held out, used only for testing
+anchors/*/OUTCAR               weight=5             # one entry per match
+coarse_kmesh/OUTCAR            eweight=0            # fit forces only
+```
+
+| Option | Default | Description |
+|--------|---------|-------------|
+| `split=` | `auto` | `train`, `valid` or `test` sends the whole OUTCAR to that set |
+| `weight=` | `1.0` | Loss weight of all frames of this OUTCAR |
+| `eweight=` | `1.0` | Extra weight on the energy term only (`0`: forces only) |
+| `label=` | directory name | Group name in MACE's error tables |
+| `frames=` | `:` (all) | Ionic steps to use, as an ASE index: `-1` (last), `::5`, `0:500` |
+
+All OUTCARs must come from one DFT setup (functional, PAW potentials, ENCUT,
+smearing). Whole OUTCARs are divided into train/valid/test (10 % / 10 %), so
+correlated frames of one relaxation or MD run never end up on both sides; with
+too few OUTCARs, frames are split at random instead, with a warning. Marking
+one or two representative OUTCARs `split=test` gives the most honest test.
+
+#### Dispersion
+
+`IVDW` in the fine-tuning INCAR is the dispersion correction you will use in
+production. vasp-mace subtracts exactly that D3/D4 from the DFT labels, trains
+MACE on the remainder, and stores the baseline in the model's `.dispersion.json`.
+Production runs add it back automatically, so MACE + D3/D4 reproduces your
+labels **whatever method produced them**: PBE-D3, RPA, optB88-vdW, rVV10, …
+
+| Fine-tuning INCAR | Subtracted from the labels |
+|---|---|
+| `IVDW = 0` | nothing |
+| `IVDW = 11/12/13`, OUTCARs computed with the same `IVDW` | VASP's own D3/D4 with the parameters and cutoffs from the OUTCARs, so MACE learns exactly the bare functional |
+| `IVDW = 11/12/13`, any other OUTCARs | that D3/D4 with default parameters; MACE learns the difference |
+
+vasp-mace explains its choice in a note, and warns when the labels contain
+dispersion but `IVDW = 0` (MACE would have to learn it: a poor target). With
+plain-DFT labels and `IVDW > 0`, MACE + D3 reproduces the plain-DFT labels; for
+*DFT + D3* instead, fine-tune with `IVDW = 0` and set `IVDW` only in production.
+OUTCARs with different dispersion setups are an error.
+
+#### Everything else: `ML_FT_SETTINGS` and `vasp-mace-tuna`
+
+Options without a tag (learning rate, stress weight, valid/test fractions,
+dispersion cutoffs and parameters, pseudolabelled replay, benchmark files to
+check for forgetting, any `mace_run_train` option) go in a YAML file named by
+`ML_FT_SETTINGS`, in the format of `finetune_settings.yaml`. INCAR tags override it.
+It may not set the OUTCARs, the model or the work directory, and its dispersion
+block may only refine what `IVDW` chose, e.g.
+`dispersion: {cutoff: 20.0, cn_cutoff: 20.0, from_vasp: false}`.
+
+Every run writes the complete settings it used to `finetune_settings.yaml`.
+`vasp-mace-tuna finetune_settings.yaml [--stage …] [--dry-run] [--cv]` reruns
+them without an INCAR. That command also runs settings files written by hand.
+
+#### Outputs
+
+| File | Content |
+|------|---------|
+| `<name>_finetuned.model` | The fine-tuned single-head model: use this one |
+| `<name>_finetuned.dispersion.json` | The subtracted D3/D4 baseline (only with `IVDW > 0`) |
+| `evaluation.txt`, `evaluation.json` | Foundation vs fine-tuned errors on train/valid/test |
+| `plots/parity_*.png`, `predictions/` | Parity plots and the values behind them |
+| `data/` | The train/valid/test structures and `meta.json` |
+| `finetune_settings.yaml`, `train_command.sh` | Settings used and the exact `mace_run_train` command |
+| `mace_run_train.out`, `logs/`, `checkpoints/`, `results/` | MACE's training output |
+
+A full run stops if `<name>_finetuned.model` already exists. Single `--stage` runs
+and `--cv` are allowed (cross-validation skips finished folds). `--cv` trains
+one model per OUTCAR not marked `train`/`valid`, holding each out in turn, and
+writes `cv_summary.txt` and `plots/parity_cv.png`. It estimates how well the
+fit generalises; train the final model with a normal run.
+
 ### CLI options
 
 | Option | Default | Description |
@@ -492,6 +629,9 @@ See `examples/example10_heat_flux/` for a runnable starting point on PbTe.
 | `--device` | `auto` | `auto` (→ `cuda` if available, else `mps`, else `cpu`), `cpu`, `cuda`, `mps` |
 | `--dtype` | `auto` | `auto` (→ `float64` on CPU, `float32` on GPU/MPS), `float32`, or `float64` |
 | `--optimizer` | `BFGS` | Fallback optimizer: `BFGS`, `FIRE`, or `LBFGS`. Overridden by `IBRION` if set in INCAR |
+| `--dry-run` | — | Fine-tuning only: read the OUTCARs, write the data, print the training command; no training |
+| `--stage` | `all` | Fine-tuning only: `prepare`, `train` or `evaluate` (e.g. prepare locally, train on a GPU machine) |
+| `--cv` | — | Fine-tuning only: leave-one-OUTCAR-out cross-validation |
 
 
 ### GPU acceleration

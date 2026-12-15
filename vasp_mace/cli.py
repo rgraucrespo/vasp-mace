@@ -103,9 +103,49 @@ def _run() -> None:
     ap.add_argument("--device", default="auto", choices=["auto", "cpu", "cuda", "mps"])
     ap.add_argument("--dtype", default="auto", choices=["auto", "float32", "float64"])
     ap.add_argument("--optimizer", default="BFGS", choices=["BFGS", "FIRE", "LBFGS"])
+    ft = ap.add_argument_group(
+        "fine-tuning (INCAR: ML_FINETUNE = .TRUE., OUTCARs listed in ML_OUTCARS)"
+    )
+    ft.add_argument(
+        "--dry-run",
+        action="store_true",
+        help="read the OUTCARs, write the data and print the training command only",
+    )
+    ft.add_argument(
+        "--stage",
+        default="all",
+        choices=["all", "prepare", "train", "evaluate"],
+        help="run one stage only (e.g. prepare here, train on a GPU machine)",
+    )
+    ft.add_argument(
+        "--cv",
+        action="store_true",
+        help="leave-one-OUTCAR-out cross-validation (one training per OUTCAR)",
+    )
     args = ap.parse_args()
 
     cfg = parse_incar("INCAR")
+
+    ft_flags = [
+        flag
+        for flag, used in (
+            ("--dry-run", args.dry_run),
+            ("--stage", args.stage != "all"),
+            ("--cv", args.cv),
+        )
+        if used
+    ]
+    if ft_flags and not cfg.ML_FINETUNE:
+        ap.error(
+            f"{', '.join(ft_flags)} only apply with ML_FINETUNE = .TRUE. in the INCAR"
+        )
+    if not cfg.ML_FINETUNE:
+        stray = sorted(k for k in cfg.raw if k.startswith("ML_FT_"))
+        if stray:
+            print(
+                f"[warn] {', '.join(stray)} ignored: they only apply with "
+                "ML_FINETUNE = .TRUE."
+            )
 
     try:
         args.model, model_source = resolve_model_path(
@@ -116,6 +156,23 @@ def _run() -> None:
     if model_source == "--model" and cfg.ML_MODEL:
         print(f"[note] --model overrides ML_MODEL = {cfg.ML_MODEL} in the INCAR.")
     print(f"[info] Model: {args.model} (from {model_source})")
+
+    # --- ML_FINETUNE: fine-tune the model on ML_OUTCARS, no calculation --------
+    if cfg.ML_FINETUNE:
+        from .finetune_input import run_finetune
+
+        run_finetune(
+            cfg,
+            os.getcwd(),
+            args.model,
+            model_source,
+            device=args.device,
+            dtype=args.dtype,
+            stage=args.stage,
+            dry_run=args.dry_run,
+            cv=args.cv,
+        )
+        return
 
     # ML_LHEAT is meaningful only for MD (IBRION=0). If it's set elsewhere,
     # ignore the keyword but tell the user — silently swallowing it would

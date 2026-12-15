@@ -172,6 +172,48 @@ class ResolveModelPathTests(unittest.TestCase):
         with self.assertRaisesRegex(FileNotFoundError, "ML_MODEL = missing.model"):
             resolve_model_path(None, "missing.model", str(self.tmp), {})
 
+    def test_foundation_name_resolves_to_the_cached_file(self) -> None:
+        names = frozenset({"medium-mpa-0", "small"})
+        with (
+            mock.patch("vasp_mace.mace_loader.foundation_names", return_value=names),
+            mock.patch(
+                "vasp_mace.mace_loader.foundation_checkpoint",
+                return_value=str(self.model),
+            ) as fetch,
+        ):
+            self.assertEqual(
+                resolve_model_path(None, "medium-mpa-0", str(self.tmp), {}),
+                (str(self.model), "INCAR ML_MODEL = medium-mpa-0"),
+            )
+            fetch.assert_called_once_with("medium-mpa-0")
+
+    def test_path_like_values_are_never_names(self) -> None:
+        from vasp_mace.mace_loader import is_foundation_name
+
+        with mock.patch(
+            "vasp_mace.mace_loader.foundation_names",
+            side_effect=AssertionError("mace-torch should not be imported"),
+        ):
+            for value in ("models/ft.model", "./small", "x.model"):
+                with self.subTest(value=value):
+                    self.assertFalse(is_foundation_name(value))
+
+    def test_unknown_name_is_a_missing_file(self) -> None:
+        with mock.patch(
+            "vasp_mace.mace_loader.foundation_names", return_value=frozenset({"small"})
+        ):
+            with self.assertRaisesRegex(FileNotFoundError, "ML_MODEL = mediumm"):
+                resolve_model_path(None, "mediumm", str(self.tmp), {})
+
+    def test_foundation_names_come_from_mace_torch(self) -> None:
+        from vasp_mace.mace_loader import foundation_names
+
+        try:
+            import mace  # noqa: F401
+        except ImportError:
+            self.skipTest("mace-torch not installed")
+        self.assertIn("medium-mpa-0", foundation_names())
+
 
 class DispersionBaselineFileTests(unittest.TestCase):
     def setUp(self) -> None:

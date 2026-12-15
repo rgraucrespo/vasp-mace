@@ -38,6 +38,7 @@ Repository = "https://github.com/rgraucrespo/vasp-mace"
 
 [project.scripts]
 vasp-mace = "vasp_mace.cli:main"
+vasp-mace-tuna = "vasp_mace.tuna:main"
 
 [tool.setuptools.packages.find]
 where = ["."]
@@ -53,6 +54,10 @@ target-version = ["py310", "py311", "py312"]
 [project.optional-dependencies]
 phonons = [
   "phonopy>=2.20",
+]
+tuna = [
+  "pyyaml",
+  "matplotlib",
 ]
 dev = [
   "pytest",

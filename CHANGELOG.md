@@ -8,6 +8,28 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- Fine-tuning from the INCAR: `ML_FINETUNE = .TRUE.` fine-tunes `ML_MODEL` on the
+  OUTCARs listed in a new `ML_OUTCARS` file (one per line, with optional
+  `split=`, `weight=`, `eweight=`, `label=`, `frames=`; directories and globs
+  accepted) instead of running a calculation. New tags `ML_FT_NAME`,
+  `ML_FT_EPOCHS`, `ML_FT_EWEIGHT`, `ML_FT_BATCH`, `ML_FT_REPLAY`,
+  `ML_FT_REPLAY_WEIGHT`, `ML_FT_REPLAY_SAMPLES` and `ML_FT_SETTINGS` (a YAML for
+  every other option); `RANDOM_SEED` is reused. `IVDW` names the dispersion
+  production will add: that D3/D4 is subtracted from the labels whatever method
+  produced them (VASP's exact parameters when the OUTCARs used the same `IVDW`)
+  and stored in the model's `.dispersion.json`. Whole OUTCARs are split into
+  train/valid/test by default (random frames, with a warning, when there are too
+  few). New command-line flags `--dry-run`, `--stage` and `--cv`. Every run
+  writes its resolved settings to `finetune_settings.yaml`
+  (`vasp_mace/finetune_input.py`).
+- The standalone fine-tuning tool `mace_finetune.py` is now part of the package
+  as `vasp_mace/tuna.py`, with the command `vasp-mace-tuna settings.yaml
+  [--stage …] [--dry-run] [--cv]` (settings files and behaviour unchanged;
+  prepared data verified byte-identical) and the optional extra
+  `vasp-mace[tuna]` (`pyyaml`, `matplotlib`). Its dispersion baselines are built
+  by `vasp_mace/dispersion.py`, the same code production runs use.
+- `ML_MODEL` accepts mace-torch foundation-model names (e.g. `medium-mpa-0`),
+  resolved to mace-torch's cached checkpoint (downloaded on first use).
 - New INCAR tag `ML_MODEL` to choose the MACE model per calculation, e.g.
   `ML_MODEL = "~/mace/finetuned/my_ft.model"`. Precedence: `--model` on the
   command line, then `ML_MODEL`, then the `MACE_MODEL_PATH` environment

@@ -101,7 +101,12 @@ class IncarConfig:
         the INCAR with surrounding quotes removed (``~`` and ``$VARS`` are
         expanded later, when the model is resolved). ``None`` when not set.
         The ``--model`` command-line option overrides it, and the
-        ``MACE_MODEL_PATH`` environment variable is the fallback.
+        ``MACE_MODEL_PATH`` environment variable is the fallback. May also be a
+        mace-torch foundation-model name such as ``medium-mpa-0``.
+    ML_FINETUNE
+        vasp-mace extension: when true, the run fine-tunes ``ML_MODEL`` on the
+        OUTCARs listed in ``ML_OUTCARS`` instead of running a calculation (see
+        ``vasp_mace.finetune_input``). The ``ML_FT_*`` tags stay in ``raw``.
     raw
         Raw INCAR key/value strings after comment stripping and key
         upper-casing.
@@ -142,6 +147,7 @@ class IncarConfig:
     TAU: float = 0.525  # solvation surface tension (meV/Angstrom^2); LSOL only
     EB_K: float = 78.4  # solvent dielectric for polar GB term; LSOL only
     ML_MODEL: Optional[str] = None  # vasp-mace: path to the MACE .model file
+    ML_FINETUNE: bool = False  # vasp-mace: fine-tune ML_MODEL on ML_OUTCARS
     raw: Dict[str, str] = field(default_factory=dict)
 
 

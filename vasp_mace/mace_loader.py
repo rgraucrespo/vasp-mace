@@ -27,6 +27,86 @@ _D4_METHOD = "pbe"
 _UNSET_VAR = re.compile(r"\$(\{[A-Za-z_][A-Za-z0-9_]*\}|[A-Za-z_][A-Za-z0-9_]*)")
 
 
+def expand_path(
+    value: str, base_dir: str, env: Optional[Mapping[str, str]] = None, what: str = ""
+) -> str:
+    """Expand ``~`` and ``$VAR``/``${VAR}`` in ``value`` and make it absolute.
+
+    A relative path is taken relative to ``base_dir``. ``what`` names the
+    setting in the error raised for an unset variable.
+    """
+    env = os.environ if env is None else env
+    path = value
+    if path == "~" or path.startswith("~/"):
+        path = (env.get("HOME") or os.path.expanduser("~")) + path[1:]
+    elif path.startswith("~"):  # ~user/...
+        path = os.path.expanduser(path)
+
+    def _sub(m: "re.Match[str]") -> str:
+        name = m.group(1).strip("{}")
+        if name not in env:
+            raise ValueError(
+                f"{what or value} uses the environment variable ${name}, "
+                "which is not set."
+            )
+        return env[name]
+
+    path = _UNSET_VAR.sub(_sub, path)
+    if not os.path.isabs(path):
+        path = os.path.join(base_dir, path)
+    return os.path.normpath(os.path.abspath(path))
+
+
+def foundation_names() -> frozenset:
+    """Foundation-model names known to the installed mace-torch (``mace_mp`` names)."""
+    try:
+        from mace.calculators.foundations_models import mace_mp_urls
+    except ImportError:
+        return frozenset()
+    return frozenset(mace_mp_urls)
+
+
+def is_foundation_name(value: str) -> bool:
+    """True if ``value`` is a mace-torch foundation-model name, e.g. ``medium-mpa-0``.
+
+    Values that look like paths (containing ``/`` or ending in ``.model``) are
+    never names, so ordinary paths do not need mace-torch to be imported.
+    """
+    if not value or "/" in value or value.endswith(".model"):
+        return False
+    return value in foundation_names()
+
+
+def foundation_checkpoint(name: str) -> str:
+    """Local checkpoint file of foundation model ``name``.
+
+    Uses mace-torch's cache (``~/.cache/mace``), downloading the file only if it
+    is not there yet.
+
+    Raises
+    ------
+    RuntimeError
+        If the file is not cached and cannot be downloaded (e.g. no internet
+        access on an HPC compute node).
+    """
+    from mace.calculators.foundations_models import download_mace_mp_checkpoint
+
+    buf = io.StringIO()
+    try:
+        with redirect_stdout(buf), redirect_stderr(buf):
+            path = download_mace_mp_checkpoint(name)
+    except Exception as exc:
+        raise RuntimeError(
+            f"ML_MODEL = {name}: could not get the foundation model ({exc}). "
+            "It is downloaded on first use, which needs internet access; on a "
+            "machine without it, give ML_MODEL the path to the .model file."
+        ) from exc
+    if not path or not os.path.isfile(path):
+        raise RuntimeError(f"ML_MODEL = {name}: checkpoint not found ({path}).")
+    # report the real file (cache entries may be symlinks to a shared model folder)
+    return os.path.realpath(path)
+
+
 def resolve_model_path(
     cli_model: Optional[str],
     incar_model: Optional[str],
@@ -38,7 +118,9 @@ def resolve_model_path(
     Precedence: the ``--model`` command-line option, then the INCAR tag
     ``ML_MODEL``, then the ``MACE_MODEL_PATH`` environment variable.
 
-    ``ML_MODEL`` may use ``~`` and ``$VARS``; a relative path is taken relative
+    ``ML_MODEL`` may also be a mace-torch foundation-model name such as
+    ``medium-mpa-0`` (see :func:`is_foundation_name`); it is then resolved to
+    the cached checkpoint file. Otherwise it is a path: it may use ``~`` and ``$VARS``; a relative path is taken relative
     to ``incar_dir`` (the directory holding the INCAR). The resolved
     ``ML_MODEL`` path is absolute and must exist.
 
@@ -58,7 +140,8 @@ def resolve_model_path(
     -------
     tuple
         ``(model_path, source)``, where ``source`` is ``"--model"``,
-        ``"INCAR ML_MODEL"`` or ``"MACE_MODEL_PATH"``.
+        ``"INCAR ML_MODEL"`` (``"INCAR ML_MODEL = <name>"`` for a foundation
+        name) or ``"MACE_MODEL_PATH"``.
 
     Raises
     ------
@@ -73,25 +156,12 @@ def resolve_model_path(
         return cli_model, "--model"
 
     if incar_model:
-        path = incar_model
-        if path == "~" or path.startswith("~/"):
-            path = (env.get("HOME") or os.path.expanduser("~")) + path[1:]
-        elif path.startswith("~"):  # ~user/...
-            path = os.path.expanduser(path)
-
-        def _sub(m: "re.Match[str]") -> str:
-            name = m.group(1).strip("{}")
-            if name not in env:
-                raise ValueError(
-                    f"ML_MODEL = {incar_model} uses the environment variable "
-                    f"${name}, which is not set."
-                )
-            return env[name]
-
-        path = _UNSET_VAR.sub(_sub, path)
-        if not os.path.isabs(path):
-            path = os.path.join(incar_dir, path)
-        path = os.path.normpath(os.path.abspath(path))
+        if is_foundation_name(incar_model):
+            return (
+                foundation_checkpoint(incar_model),
+                f"INCAR ML_MODEL = {incar_model}",
+            )
+        path = expand_path(incar_model, incar_dir, env, f"ML_MODEL = {incar_model}")
         if not os.path.isfile(path):
             raise FileNotFoundError(
                 f"ML_MODEL = {incar_model}: model file not found ({path})."

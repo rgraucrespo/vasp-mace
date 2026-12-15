@@ -294,5 +294,6 @@ def parse_incar(path: str = "INCAR") -> IncarConfig:
         TAU=tau,
         EB_K=eb_k,
         ML_MODEL=ml_model,
+        ML_FINETUNE=_get_bool(raw, "ML_FINETUNE", False),
         raw=raw,
     )
