@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Removed
+- Dropped Python 3.9 support (end-of-life since October 2025):
+  `requires-python` is now `>=3.10`, and the 3.9 CI job is removed
+  (GitHub's `ubuntu-latest` runner no longer provides Python 3.9).
+
 ## [2.9.3] - 2026-12-15
 
 ### Changed

@@ -7,7 +7,7 @@ name = "vasp-mace"
 version = "2.9.3"
 description = "A VASP-like interface for running ML potential calculations with MACE"
 readme = "README.md"
-requires-python = ">=3.9"
+requires-python = ">=3.10"
 authors = [
   { name = "Ricardo Grau-Crespo", email = "rgrauc@gmail.com" }
 ]
@@ -18,7 +18,6 @@ classifiers = [
   "Intended Audience :: Science/Research",
   "License :: OSI Approved :: MIT License",
   "Programming Language :: Python :: 3",
-  "Programming Language :: Python :: 3.9",
   "Programming Language :: Python :: 3.10",
   "Programming Language :: Python :: 3.11",
   "Programming Language :: Python :: 3.12",
@@ -49,7 +48,7 @@ include-package-data = true
 
 [tool.black]
 line-length = 88
-target-version = ["py39", "py310", "py311", "py312"]
+target-version = ["py310", "py311", "py312"]
 
 [project.optional-dependencies]
 phonons = [
