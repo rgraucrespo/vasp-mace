@@ -163,9 +163,46 @@ export MACE_MODEL_PATH=/full/path/to/2024-01-07-mace-128-L2_epoch-199.model
 To make this permanent (so you don't retype it in every new terminal), add that
 same `export` line to the end of your `~/.bashrc` (or `~/.zshrc`) file.
 
-> If you don't set `MACE_MODEL_PATH`, you must pass the file on each run with
-> `vasp-mace --model /full/path/to/your.model`. If neither is provided,
-> vasp-mace stops with an error telling you no model was found.
+You can also choose the model per calculation, in the INCAR:
+
+```
+ML_MODEL = "~/mace/finetuned/my_project/my_ft.model"
+```
+
+vasp-mace looks for the model in this order:
+
+1. `vasp-mace --model /path/to/your.model` on the command line
+2. `ML_MODEL` in the INCAR
+3. the `MACE_MODEL_PATH` environment variable
+
+If none is set, vasp-mace stops with an error telling you no model was found.
+Each run prints which model it used and where that choice came from.
+
+In `ML_MODEL`, quotes are optional, `~` and environment variables (`$VAR` or
+`${VAR}`) are expanded, and a relative path is relative to the directory of the
+INCAR. A variable such as `ML_MODEL = $MACE_MODELS/my_ft.model` lets the same
+INCAR run on machines that keep their models in different places. Paths
+containing `#` or `!` cannot be used, because the INCAR treats those characters
+as the start of a comment.
+
+#### Fine-tuned models with a dispersion baseline
+
+A MACE model fine-tuned on DFT-D3/D4 data is usually trained on the DFT labels
+*minus* a D3 or D4 baseline, and comes with a sidecar file next to it,
+`<model>.dispersion.json`, describing that baseline. MACE reproduces the DFT
+labels only when exactly that baseline is added back, so whenever the sidecar
+is present vasp-mace adds it automatically (with its own method, damping,
+parameters and cutoffs) and prints a line saying so:
+
+- `IVDW = 0` (or no `IVDW`): the baseline is added.
+- `IVDW` naming the same correction (`11` for D3 zero damping, `12` for
+  D3(BJ), `13` for D4): the baseline is added once, with the sidecar's
+  parameters, not vasp-mace's `IVDW` defaults.
+- Any other `IVDW`: vasp-mace stops with an error, because adding a different
+  dispersion correction would not reproduce the training labels.
+
+`ML_LHEAT = .TRUE.` is rejected for such models, as it is for `IVDW > 0`: the
+heat flux covers only the MACE contribution.
 
 ---
 
@@ -196,6 +233,7 @@ Only the tags relevant to `vasp-mace` are parsed; all others are silently ignore
 | `PSTRESS` | `0.0` | Target hydrostatic pressure in kBar, applied when `ISIF = 3` |
 | `IVDW` | `0` | Empirical dispersion correction: `11`/`12` = DFT-D3, `13` = DFT-D4 (see table below) |
 | `LSOL` | `.FALSE.` | Enable implicit solvation (slab/cluster only; see table below) |
+| `ML_MODEL` | — | vasp-mace extension: path to the MACE `.model` file. `--model` overrides it; `MACE_MODEL_PATH` is the fallback. See [Model checkpoint](#model-checkpoint) |
 
 ### ISIF modes
 
@@ -216,7 +254,7 @@ Only the tags relevant to `vasp-mace` are parsed; all others are silently ignore
 | `12` | D3(Becke-Johnson) |
 | `13` | DFT-D4 |
 
-D3 (`11`/`12`) is added on top of the MACE potential via [`torch-dftd`](https://github.com/pfnet-research/torch-dftd) with `xc = PBE` and a 40 Bohr cutoff. D4 (`13`) is provided by the Fortran-backed [`dftd4`](https://github.com/dftd4/dftd4) package (`xc = PBE`); it is periodic, so it works for 3D bulk as well as molecules and slabs, and contributes energy, forces, and stress. D3 and D4 are mutually exclusive. Other `IVDW` values are rejected at INCAR parse time.
+D3 (`11`/`12`) is added on top of the MACE potential via [`torch-dftd`](https://github.com/pfnet-research/torch-dftd) with `xc = PBE` and a 40 Bohr cutoff. D4 (`13`) is provided by the Fortran-backed [`dftd4`](https://github.com/dftd4/dftd4) package (`xc = PBE`); it is periodic, so it works for 3D bulk as well as molecules and slabs, and contributes energy, forces, and stress. D3 and D4 are mutually exclusive. Other `IVDW` values are rejected at INCAR parse time. A fine-tuned model with a `.dispersion.json` sidecar brings its own baseline instead; see [Fine-tuned models with a dispersion baseline](#fine-tuned-models-with-a-dispersion-baseline).
 
 ### Implicit solvation (LSOL)
 
@@ -450,7 +488,7 @@ See `examples/example10_heat_flux/` for a runnable starting point on PbTe.
 
 | Option | Default | Description |
 |--------|---------|-------------|
-| `--model PATH` | `$MACE_MODEL_PATH` | Path to MACE `.model` checkpoint |
+| `--model PATH` | `ML_MODEL`, then `$MACE_MODEL_PATH` | Path to MACE `.model` checkpoint; overrides `ML_MODEL` in the INCAR |
 | `--device` | `auto` | `auto` (→ `cuda` if available, else `mps`, else `cpu`), `cpu`, `cuda`, `mps` |
 | `--dtype` | `auto` | `auto` (→ `float64` on CPU, `float32` on GPU/MPS), `float32`, or `float64` |
 | `--optimizer` | `BFGS` | Fallback optimizer: `BFGS`, `FIRE`, or `LBFGS`. Overridden by `IBRION` if set in INCAR |

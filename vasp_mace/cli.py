@@ -19,7 +19,8 @@ from .io_vasp import (
     write_md_oszicar,
 )
 from .logging_utils import StepRecord
-from .mace_loader import load_calc
+from .dispersion import baseline_label, check_ivdw, dispersion_file, load_baseline
+from .mace_loader import load_calc, resolve_model_path
 from .relax import run_relax, EV_A3_TO_KBAR
 from .md import run_md, _validate_ml_lheat_md_config
 
@@ -48,6 +49,35 @@ def _validate_ml_lheat_config(cfg) -> None:
     _validate_ml_lheat_md_config(cfg)
 
 
+def _check_model_baseline(model_path: str, cfg) -> None:
+    """Report (and validate) the dispersion baseline a fine-tuned model carries.
+
+    A model fine-tuned on DFT minus a D3/D4 baseline ships a
+    ``.dispersion.json`` sidecar; ``load_calc`` adds that baseline back. Check
+    it against the INCAR once, before any calculation starts.
+    """
+    if not os.path.isfile(model_path):
+        return  # load_calc reports the missing file
+    baseline = load_baseline(model_path)
+    if baseline is None:
+        return
+    check_ivdw(cfg.IVDW, baseline, model_path)
+    label = baseline_label(baseline)
+    if cfg.ML_LHEAT and cfg.IBRION == 0:
+        raise ValueError(
+            f"ML_LHEAT=.TRUE. is not supported with this model: it adds a "
+            f"{label} dispersion baseline ({dispersion_file(model_path)}), and "
+            "the heat-flux backend computes only the MACE contribution, so "
+            "ML_HEAT would be inconsistent with the MD forces."
+        )
+    print(
+        f"[info] Dispersion: adding the {label} baseline this model was "
+        f"fine-tuned with ({dispersion_file(model_path)})"
+        + (f"; IVDW={cfg.IVDW} uses the baseline's parameters" if cfg.IVDW else "")
+        + "."
+    )
+
+
 def main() -> None:
     """Run the ``vasp-mace`` command-line interface.
 
@@ -64,27 +94,28 @@ def main() -> None:
 
 def _run() -> None:
     ap = argparse.ArgumentParser(description="Minimal VASP-like MACE simulator")
-    DEFAULT_MODEL = os.environ.get("MACE_MODEL_PATH")
     ap.add_argument(
         "--model",
-        default=DEFAULT_MODEL,
-        help="Path to MACE .model checkpoint "
-        "(default: the MACE_MODEL_PATH environment variable)",
+        default=None,
+        help="Path to MACE .model checkpoint (overrides ML_MODEL in the INCAR; "
+        "default: ML_MODEL, then the MACE_MODEL_PATH environment variable)",
     )
     ap.add_argument("--device", default="auto", choices=["auto", "cpu", "cuda", "mps"])
     ap.add_argument("--dtype", default="auto", choices=["auto", "float32", "float64"])
     ap.add_argument("--optimizer", default="BFGS", choices=["BFGS", "FIRE", "LBFGS"])
     args = ap.parse_args()
 
-    if not args.model:
-        ap.error(
-            "no MACE model specified. Set the MACE_MODEL_PATH environment "
-            "variable to your .model file, or pass --model "
-            "/full/path/to/your.model. See the 'Model checkpoint' section of "
-            "the README for how to download one."
-        )
-
     cfg = parse_incar("INCAR")
+
+    try:
+        args.model, model_source = resolve_model_path(
+            args.model, cfg.ML_MODEL, incar_dir=os.getcwd()
+        )
+    except ValueError as e:
+        ap.error(str(e))
+    if model_source == "--model" and cfg.ML_MODEL:
+        print(f"[note] --model overrides ML_MODEL = {cfg.ML_MODEL} in the INCAR.")
+    print(f"[info] Model: {args.model} (from {model_source})")
 
     # ML_LHEAT is meaningful only for MD (IBRION=0). If it's set elsewhere,
     # ignore the keyword but tell the user — silently swallowing it would
@@ -96,6 +127,7 @@ def _run() -> None:
         )
 
     _validate_ml_lheat_config(cfg)
+    _check_model_baseline(args.model, cfg)
 
     # --- IMAGES > 0: NEB mode -----------------------------------------------
     # Must be checked before read_poscar: NEB has no top-level POSCAR;

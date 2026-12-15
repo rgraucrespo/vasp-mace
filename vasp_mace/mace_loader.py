@@ -1,8 +1,10 @@
 import io
+import os
+import re
 import warnings
 import logging
 from contextlib import redirect_stdout, redirect_stderr
-from typing import Any, Optional, Tuple
+from typing import Any, Mapping, Optional, Tuple
 
 # vasp_mace/mace_loader.py
 
@@ -20,6 +22,92 @@ _D3_XC = "pbe"
 
 # DFT-D4 functional, fixed to PBE for the same reason as D3.
 _D4_METHOD = "pbe"
+
+
+_UNSET_VAR = re.compile(r"\$(\{[A-Za-z_][A-Za-z0-9_]*\}|[A-Za-z_][A-Za-z0-9_]*)")
+
+
+def resolve_model_path(
+    cli_model: Optional[str],
+    incar_model: Optional[str],
+    incar_dir: str = ".",
+    env: Optional[Mapping[str, str]] = None,
+) -> Tuple[str, str]:
+    """Choose the MACE model file for a run.
+
+    Precedence: the ``--model`` command-line option, then the INCAR tag
+    ``ML_MODEL``, then the ``MACE_MODEL_PATH`` environment variable.
+
+    ``ML_MODEL`` may use ``~`` and ``$VARS``; a relative path is taken relative
+    to ``incar_dir`` (the directory holding the INCAR). The resolved
+    ``ML_MODEL`` path is absolute and must exist.
+
+    Parameters
+    ----------
+    cli_model
+        Value of ``--model``, or ``None`` if not given.
+    incar_model
+        Value of ``ML_MODEL`` (quotes already removed), or ``None`` if not set.
+    incar_dir
+        Directory of the INCAR, for relative ``ML_MODEL`` paths.
+    env
+        Environment to read ``MACE_MODEL_PATH`` and ``$VARS`` from; defaults to
+        ``os.environ``.
+
+    Returns
+    -------
+    tuple
+        ``(model_path, source)``, where ``source`` is ``"--model"``,
+        ``"INCAR ML_MODEL"`` or ``"MACE_MODEL_PATH"``.
+
+    Raises
+    ------
+    ValueError
+        If no model is specified anywhere, or ``ML_MODEL`` uses an environment
+        variable that is not set.
+    FileNotFoundError
+        If the ``ML_MODEL`` file does not exist.
+    """
+    env = os.environ if env is None else env
+    if cli_model:
+        return cli_model, "--model"
+
+    if incar_model:
+        path = incar_model
+        if path == "~" or path.startswith("~/"):
+            path = (env.get("HOME") or os.path.expanduser("~")) + path[1:]
+        elif path.startswith("~"):  # ~user/...
+            path = os.path.expanduser(path)
+
+        def _sub(m: "re.Match[str]") -> str:
+            name = m.group(1).strip("{}")
+            if name not in env:
+                raise ValueError(
+                    f"ML_MODEL = {incar_model} uses the environment variable "
+                    f"${name}, which is not set."
+                )
+            return env[name]
+
+        path = _UNSET_VAR.sub(_sub, path)
+        if not os.path.isabs(path):
+            path = os.path.join(incar_dir, path)
+        path = os.path.normpath(os.path.abspath(path))
+        if not os.path.isfile(path):
+            raise FileNotFoundError(
+                f"ML_MODEL = {incar_model}: model file not found ({path})."
+            )
+        return path, "INCAR ML_MODEL"
+
+    env_model = env.get("MACE_MODEL_PATH")
+    if env_model:
+        return env_model, "MACE_MODEL_PATH"
+
+    raise ValueError(
+        "no MACE model specified. Set ML_MODEL = /path/to/your.model in the "
+        "INCAR, pass --model /path/to/your.model, or set the MACE_MODEL_PATH "
+        "environment variable. See the 'Model checkpoint' section of the "
+        "README for how to download one."
+    )
 
 
 def _silenced_import_mace() -> Any:
@@ -40,6 +128,7 @@ def load_calc(
     lsol: bool = False,
     tau: float = 0.525,
     eb_k: float = 78.4,
+    model_baseline: bool = True,
 ) -> Tuple[Any, str, str]:
     """Load a MACE calculator with device and dtype resolution.
 
@@ -75,6 +164,12 @@ def load_calc(
         Solvation surface tension in meV/Angstrom^2 (used only when ``lsol``).
     eb_k
         Solvent dielectric for the polar GB term (used only when ``lsol``).
+    model_baseline
+        When true (default) and the model has a ``<model>.dispersion.json``
+        sidecar (written when a model is fine-tuned on DFT minus a D3/D4
+        baseline), add exactly that baseline instead of the ``ivdw`` one.
+        ``ivdw`` must then be ``0`` or name the same method and damping.
+        Pass ``False`` to get the bare MACE calculator (heat-flux backend).
 
     Returns
     -------
@@ -86,9 +181,9 @@ def load_calc(
     ------
     FileNotFoundError
         If ``model_path`` does not exist.
+    ValueError
+        If the model's dispersion sidecar is invalid or conflicts with ``ivdw``.
     """
-    import os
-
     if ivdw not in _IVDW_DAMPING and ivdw != _IVDW_D4:
         raise ValueError(
             f"load_calc: IVDW={ivdw} is not supported; expected one of "
@@ -98,6 +193,14 @@ def load_calc(
 
     if not os.path.isfile(model_path):
         raise FileNotFoundError(f"MACE model file not found: {model_path}")
+
+    baseline = None
+    if model_baseline:
+        from .dispersion import check_ivdw, load_baseline
+
+        baseline = load_baseline(model_path)
+        if baseline is not None:
+            check_ivdw(ivdw, baseline, model_path)
 
     import torch
 
@@ -131,7 +234,11 @@ def load_calc(
     def _build_calc(dev, dt):
         mace_calc = _build_mace(dev, dt)
         extras = []
-        if ivdw == _IVDW_D4:
+        if baseline is not None:
+            from .dispersion import make_dispersion_calc
+
+            extras.append(make_dispersion_calc(baseline, dev))
+        elif ivdw == _IVDW_D4:
             extras.append(_make_d4_calc())
         elif damping is not None:
             extras.append(_make_d3_calc(dev, dt, damping))

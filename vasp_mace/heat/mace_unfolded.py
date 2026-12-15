@@ -325,7 +325,7 @@ class MACEUnfoldedHeatFluxCalculator(HeatFluxCalculator):
             from ..mace_loader import load_calc
 
             calc, resolved_device, resolved_dtype = load_calc(
-                model_path, device=device, dtype=dtype
+                model_path, device=device, dtype=dtype, model_baseline=False
             )
             # MACECalculator stores the underlying torch model in ``models[0]``;
             # mace-unfolded operates on that raw model rather than the calculator

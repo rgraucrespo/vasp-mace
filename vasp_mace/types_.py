@@ -96,6 +96,12 @@ class IncarConfig:
         Solvent (bulk) dielectric constant for the polar Generalized-Born term
         (VASPsol convention; default 78.4 = water). Used only when ``LSOL`` is
         true; ``EB_K = 1`` disables the polar term.
+    ML_MODEL
+        vasp-mace extension: path to the MACE ``.model`` file, as written in
+        the INCAR with surrounding quotes removed (``~`` and ``$VARS`` are
+        expanded later, when the model is resolved). ``None`` when not set.
+        The ``--model`` command-line option overrides it, and the
+        ``MACE_MODEL_PATH`` environment variable is the fallback.
     raw
         Raw INCAR key/value strings after comment stripping and key
         upper-casing.
@@ -135,6 +141,7 @@ class IncarConfig:
     LSOL: bool = False  # VASP-style: enable implicit solvation (SASA + GB)
     TAU: float = 0.525  # solvation surface tension (meV/Angstrom^2); LSOL only
     EB_K: float = 78.4  # solvent dielectric for polar GB term; LSOL only
+    ML_MODEL: Optional[str] = None  # vasp-mace: path to the MACE .model file
     raw: Dict[str, str] = field(default_factory=dict)
 
 

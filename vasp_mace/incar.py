@@ -26,6 +26,14 @@ def _parse_float_token(v: object, key: str) -> float:
     return value
 
 
+def _unquote(v: str) -> str:
+    """Strip whitespace and one pair of matching surrounding quotes."""
+    s = str(v).strip()
+    if len(s) >= 2 and s[0] == s[-1] and s[0] in "'\"":
+        s = s[1:-1].strip()
+    return s
+
+
 def _to_int(v: object, default: int, key: Optional[str] = None) -> int:
     """Parse the first whitespace-delimited token as an integer."""
     if key is None:
@@ -254,6 +262,10 @@ def parse_incar(path: str = "INCAR") -> IncarConfig:
             f"dielectric constant; 1 disables the polar term, 78.4 = water)."
         )
 
+    ml_model = _unquote(raw["ML_MODEL"]) if "ML_MODEL" in raw else None
+    if ml_model == "":
+        raise ValueError("ML_MODEL is empty; give the path to a MACE .model file.")
+
     return IncarConfig(
         EDIFFG=ediffg,
         NSW=nsw,
@@ -281,5 +293,6 @@ def parse_incar(path: str = "INCAR") -> IncarConfig:
         LSOL=lsol,
         TAU=tau,
         EB_K=eb_k,
+        ML_MODEL=ml_model,
         raw=raw,
     )

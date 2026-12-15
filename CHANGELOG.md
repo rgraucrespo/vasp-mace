@@ -7,6 +7,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- New INCAR tag `ML_MODEL` to choose the MACE model per calculation, e.g.
+  `ML_MODEL = "~/mace/finetuned/my_ft.model"`. Precedence: `--model` on the
+  command line, then `ML_MODEL`, then the `MACE_MODEL_PATH` environment
+  variable. Quotes are optional, `~` and `$VAR`/`${VAR}` are expanded, and
+  relative paths are relative to the INCAR's directory. Each run now prints
+  which model it used and where that choice came from
+  (`resolve_model_path` in `vasp_mace/mace_loader.py`).
+- Fine-tuned models with a `<model>.dispersion.json` sidecar (trained on DFT
+  minus a D3/D4 baseline) now get exactly that baseline added back
+  automatically, with the sidecar's method, damping, parameters and cutoffs
+  (new module `vasp_mace/dispersion.py`). `IVDW` must be `0` or name the same
+  correction; a conflicting `IVDW` is an error, as is `ML_LHEAT = .TRUE.`
+  with such a model. `load_calc` gains `model_baseline=True`; the heat-flux
+  backend passes `False` to keep the bare MACE calculator.
+
 ### Removed
 - Dropped Python 3.9 support (end-of-life since October 2025):
   `requires-python` is now `>=3.10`, and the 3.9 CI job is removed
