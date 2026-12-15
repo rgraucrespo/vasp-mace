@@ -252,15 +252,22 @@ def born_polar_energy(
 def _has_open_direction(atoms: Any, min_vacuum: float = _MIN_VACUUM) -> bool:
     """True if the cell is non-periodic or has a vacuum gap (slab/cluster)."""
     pbc = atoms.get_pbc()
-    if not pbc.any():
+    if not pbc.any() or len(atoms) == 0:
         return True
+    cell = np.asarray(atoms.get_cell(), dtype=float)
+    volume = float(abs(np.linalg.det(cell)))
     lengths = atoms.cell.lengths()
     frac = atoms.get_scaled_positions(wrap=True)
     for d in range(3):
         if not pbc[d]:
             return True
-        span = float(frac[:, d].max() - frac[:, d].min())
-        if (1.0 - span) * lengths[d] >= min_vacuum:
+        cross_norm = float(np.linalg.norm(np.cross(cell[(d + 1) % 3], cell[(d + 2) % 3])))
+        height = volume / cross_norm if cross_norm > 0.0 else float(lengths[d])
+        s = np.sort(np.mod(frac[:, d], 1.0))
+        max_gap_frac = float(1.0 - s[-1] + s[0])
+        if len(s) > 1:
+            max_gap_frac = max(max_gap_frac, float(np.max(np.diff(s))))
+        if max_gap_frac * height >= min_vacuum:
             return True
     return False
 

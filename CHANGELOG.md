@@ -8,6 +8,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Fixed
+- Fixed `_has_open_direction` in `vasp_mace/solvation.py` falsely rejecting
+  valid slabs that wrap across a periodic cell boundary (`max - min` in
+  fractional coordinates approached `1.0`). It now measures the largest circular
+  gap along each periodic axis using the cell's perpendicular height.
 - Fixed `write_relax_vasprun_xml` in `vasp_mace/io_xml.py` writing
   `steps[0]` (the post-step-1 geometry) into `<structure name='initialpos'>`
   instead of `atoms_initial`. `initialpos` now records the pre-relaxation

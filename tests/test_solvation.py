@@ -117,6 +117,25 @@ class SASAScopeTests(unittest.TestCase):
             e = slab.get_potential_energy()
         self.assertGreater(e, 0.0)
 
+    def test_slab_straddling_pbc_boundary_allowed(self) -> None:
+        slab = fcc111("Cu", size=(1, 1, 3), vacuum=8.0)
+        # Shift along z so bottom/top layers wrap across z=0 / z=Lz while keeping
+        # the full 16 Å vacuum gap in the middle of the cell.
+        z_center = float(np.mean(slab.get_positions()[:, 2]))
+        slab.translate([0.0, 0.0, -z_center])
+        slab.wrap()
+        slab.calc = SolvationCalculator(tau=0.525)
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore")
+            e = slab.get_potential_energy()
+        self.assertGreater(e, 0.0)
+
+    def test_dense_supercell_rejected(self) -> None:
+        at = bulk("Cu", "fcc", a=3.6) * (2, 2, 2)
+        at.calc = SolvationCalculator(tau=0.525)
+        with self.assertRaisesRegex(ValueError, "solvent-accessible surface"):
+            at.get_potential_energy()
+
 
 class GeneralizedBornTests(unittest.TestCase):
     """Polar GB term — unit tests with explicit charges (no dftd4 needed)."""
