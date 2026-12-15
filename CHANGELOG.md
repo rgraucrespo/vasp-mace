@@ -8,6 +8,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Fixed
+- Fixed `write_relax_vasprun_xml` in `vasp_mace/io_xml.py` writing
+  `steps[0]` (the post-step-1 geometry) into `<structure name='initialpos'>`
+  instead of `atoms_initial`. `initialpos` now records the pre-relaxation
+  structure `atoms_initial` (falling back to `steps[0]` only when
+  `atoms_initial` is `None`).
 - Fixed energy-based relaxation convergence (`EDIFFG >= 0`) in `run_relax`
   (`vasp_mace/relax.py`) falsely converging on step 1 (where `StepLogger`
   sets `rec.dE = 0.0`) and stalling inside ASE's `Optimizer.run(fmax=0.05)`

@@ -231,7 +231,7 @@ def _xml_write(tree, path):
 
 def write_relax_vasprun_xml(
     path: str,
-    atoms_initial: Atoms,
+    atoms_initial: Optional[Atoms],
     atoms: Atoms,
     steps: List[StepRecord],
     incar_raw: Optional[dict[str, str]] = None,
@@ -247,8 +247,8 @@ def write_relax_vasprun_xml(
     path
         Destination XML path.
     atoms_initial
-        Structure before relaxation, used as a fallback for the initial
-        structure block.
+        Structure before relaxation, written into the ``initialpos`` structure
+        block. If ``None``, falls back to the first step record (or ``atoms``).
     atoms
         Final relaxed structure.
     steps
@@ -264,16 +264,21 @@ def write_relax_vasprun_xml(
     _xml_parameters(root, incar_raw)
     _xml_atominfo(root, atoms)
 
-    init_cell = (
-        steps[0].cell
-        if steps and steps[0].cell is not None
-        else np.array(atoms_initial.get_cell())
-    )
-    init_pos = (
-        steps[0].positions
-        if steps and steps[0].positions is not None
-        else atoms_initial.get_positions()
-    )
+    if atoms_initial is not None:
+        init_cell = np.array(atoms_initial.get_cell())
+        init_pos = atoms_initial.get_positions()
+    elif steps:
+        init_cell = (
+            steps[0].cell if steps[0].cell is not None else np.array(atoms.get_cell())
+        )
+        init_pos = (
+            steps[0].positions
+            if steps[0].positions is not None
+            else atoms.get_positions()
+        )
+    else:
+        init_cell = np.array(atoms.get_cell())
+        init_pos = atoms.get_positions()
     initpos = ET.SubElement(root, "structure", attrib={"name": "initialpos"})
     _xml_crystal_block(initpos, init_cell)
     _xml_positions_block(initpos, init_cell, init_pos)
