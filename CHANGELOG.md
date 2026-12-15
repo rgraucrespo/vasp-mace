@@ -13,6 +13,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   shared by `_write_step_block` and `append_md_outcar_step`.
 
 ### Fixed
+- Fixed `MDALGO=2` (Nosé-Hoover NVT) in `vasp_mace/md.py` producing `NaN`
+  velocities/positions when `TEBEG <= 0` or ramping through `0 K` (because
+  ASE's `NoseHooverChainThermostat` initializes chain masses `_Q` to `0` at
+  `0 K` and divides by `_Q`). `run_md` now rejects `MDALGO=2` when both
+  `TEBEG <= 0` and `TEEND <= 0`, and keeps `_Q` positive while setting `_kT = 0`
+  during `0 K` endpoints of a ramp.
 - Fixed Fortran `D`/`d` exponent handling in `vasp_mace/io_xml.py` (`_ri`,
   `_rf`, and `_incar_xml_type_val`) so `vasprun.xml` `<incar>` and
   `<parameters>` blocks parse values like `EDIFFG = -1D-2` and `NSW = 1D1`

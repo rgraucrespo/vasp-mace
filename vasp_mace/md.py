@@ -237,11 +237,19 @@ def _set_dynamics_temperature(dyn: Any, temperature_K: float) -> bool:
     # the temperature ratio rather than reproducing ASE's internal formula. This
     # stays correct regardless of how ASE counts degrees of freedom or defines
     # ``tdamp``; we only rely on the exact proportionality ``Q ∝ kT``.
-    old_kT = float(thermostat._kT)
-    if old_kT <= 0.0:
-        return False
-    new_kT = kB * float(temperature_K)
-    thermostat._Q *= new_kT / old_kT
+    # Cache ``Q / kT`` so ramping through 0 K can set ``_kT = 0`` without
+    # zeroing ``_Q`` (ASE divides by ``_Q`` in the chain integrator).
+    q_per_kT = getattr(thermostat, "_vasp_mace_q_per_kT", None)
+    if q_per_kT is None:
+        old_kT = float(thermostat._kT)
+        if old_kT <= 0.0:
+            return False
+        q_per_kT = np.array(thermostat._Q, dtype=float) / old_kT
+        thermostat._vasp_mace_q_per_kT = q_per_kT
+
+    new_kT = max(0.0, kB * float(temperature_K))
+    if new_kT > 0.0:
+        thermostat._Q[:] = q_per_kT * new_kT
     thermostat._kT = new_kT
     return True
 
@@ -404,6 +412,11 @@ def run_md(
             dyn = VelocityVerlet(atoms, timestep=cfg.POTIM * ASE_FS, logfile=md_log)
     elif cfg.MDALGO == 2:
         # Nose-Hoover NVT
+        if T_start <= 0.0 and T_end <= 0.0:
+            raise ValueError(
+                "MDALGO=2 (Nosé-Hoover) requires a positive temperature "
+                "(set TEBEG > 0, or TEEND > 0 for a ramp)."
+            )
         # VASP SMASS=0 corresponds to period ~ 40*POTIM
         # ASE tdamp = Period / 2pi
         if cfg.SMASS > 0:
@@ -414,13 +427,18 @@ def run_md(
             # VASP default for SMASS=0
             tdamp = (40.0 * cfg.POTIM * ASE_FS) / (2.0 * np.pi)
 
+        # Initialize ASE's NoseHooverChainNVT at a positive temperature so chain
+        # masses _Q are non-zero even when ramping from TEBEG=0 to TEEND>0.
+        nhc_init_T = T_start if T_start > 0.0 else T_end
         dyn = NoseHooverChainNVT(
             atoms,
             timestep=cfg.POTIM * ASE_FS,
-            temperature_K=T_start,
+            temperature_K=nhc_init_T,
             tdamp=tdamp,
             logfile=md_log,
         )
+        if T_start <= 0.0:
+            _set_dynamics_temperature(dyn, 0.0)
     elif cfg.MDALGO == 3:
         if cfg.ISIF == 3:
             # NPT: Langevin
