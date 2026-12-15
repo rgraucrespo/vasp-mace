@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+- `CITATION.cff` now gives the current version (3.0.0); it had been left at 2.5.1.
+
 ## [3.0.0] - 2026-12-15
 
 ### Added
