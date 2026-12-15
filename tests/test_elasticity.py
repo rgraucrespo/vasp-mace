@@ -180,9 +180,7 @@ class HashinShtrikmanShearTests(unittest.TestCase):
 
 
 class RunElasticStrainTests(unittest.TestCase):
-    def _assert_recovers_tensor(
-        self, cell: np.ndarray, C_true_GPa: np.ndarray
-    ) -> None:
+    def _assert_recovers_tensor(self, cell: np.ndarray, C_true_GPa: np.ndarray) -> None:
         atoms = Atoms(
             symbols=["Si", "Si"],
             scaled_positions=[[0.1, 0.2, 0.3], [0.6, 0.7, 0.8]],
